@@ -12,7 +12,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "standalone"))
-spec = importlib.util.spec_from_file_location("progressive_test_server", ROOT / "standalone/server.py")
+spec = importlib.util.spec_from_file_location(
+    "progressive_test_server", ROOT / "standalone/server.py"
+)
 assert spec and spec.loader
 server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
@@ -157,7 +159,8 @@ def test_http_stream_flushes_before_final_and_rejects_named_profile(monkeypatch)
             second = json.loads(response.readline())
             assert first["event"] == second["event"] == "snapshot"
             assert first["data"]["search_meta"]["source_states"]["spotify"] == "pending"
-            assert second["data"]["search_meta"]["source_states"]["apple_music"] == "results_returned"
+            assert (second["data"]["search_meta"]["source_states"]["apple_music"]
+                    == "results_returned")
             # A second stream cannot exceed the admitted provider worker budget.
             with pytest.raises(urllib.error.HTTPError) as busy:
                 urllib.request.urlopen(url, timeout=5)
