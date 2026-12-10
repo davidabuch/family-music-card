@@ -123,7 +123,7 @@ def test_nonstructured_queries_do_not_rerank_or_claim_facets(query):
     ("rock similar to Fleetwood Mac", "Fleetwood Mac", None, "related_albums"),
     ("Find me calm jazz for dinner from 1960s, similar to Miles Davis",
      "Miles Davis", {"from": 1960, "to": 1969}, "related_albums"),
-    ("discover: relaxing jazz from 1976", "", {"from": 1976, "to": 1976"},
+    ("discover: relaxing jazz from 1976", "", {"from": 1976, "to": 1976},
      "library_genre_era"),
     ("chill classic rock from the 1980s", "", {"from": 1980, "to": 1989},
      "library_genre_era"),
