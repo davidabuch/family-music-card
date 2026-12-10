@@ -2139,7 +2139,8 @@ function showPlanResults(data,intent) {
     '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>'+
     (sourceButtons?'<div class="artist-sources" aria-label="Compound discovery sources">'+sourceButtons+'</div>':"")+
     (notes[status]?'<p class="detail-notice">'+escapeHtml(notes[status])+'</p>':"")+
-    (data.selected?'<p class="detail-notice">Selected artist: '+escapeHtml(data.selected.name)+'</p>':"")+
+    (data.selected?'<p class="detail-notice">Selected artist: '+escapeHtml(data.selected.name)+'</p>'+
+      '<button type="button" class="artist-source" id="planChangeSeed">Choose another artist</button>':"")+
     (status==="choose_library"?'<button type="button" class="artist-source" id="planLibrary">Browse shared library</button>':"")+
     (genreButtons?'<div class="artist-sources" aria-label="Compound library genres">'+genreButtons+'</div>':"")+
     (stats?'<p class="detail-notice">'+escapeHtml(stats.matched+" matching albums among "+stats.scanned+" verified entries; "+
@@ -2162,6 +2163,9 @@ function showPlanResults(data,intent) {
     if(active()&&next&&status!=="loading"&&next.id!==data.source?.id)
       void runPlanSearch(intent,{source:next.id});
   }));
+  body.querySelector("#planChangeSeed")?.addEventListener("click",()=>{
+    if(active()&&data.source)void runPlanSearch(intent,{source:data.source.id});
+  });
   body.querySelector("#planLibrary")?.addEventListener("click",()=>{
     if(active())void runPlanSearch(intent,{library:true});
   });
