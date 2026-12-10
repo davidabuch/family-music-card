@@ -175,10 +175,11 @@ def measure(cases, require_top):
     ("typos", TYPOS, False, 0.95),
     ("combined", COMBINED, False, 0.95),
 ])
-def test_independent_relevance_benchmark(label, cases, require_top, minimum):
+def test_independent_relevance_benchmark(label, cases, require_top, minimum, capsys):
     misses = measure(cases, require_top)
     passed = len(cases) - len(misses)
-    print(f"BENCHMARK {label}: {passed}/{len(cases)}")
+    with capsys.disabled():
+        print(f"BENCHMARK {label}: {passed}/{len(cases)}; misses={misses!r}")
     assert passed / len(cases) >= minimum, f"{label}: {passed}/{len(cases)}; misses={misses!r}"
 
 

@@ -16,3 +16,10 @@ PR open and must be investigated. Separate live provider recall, cold latency,
 account completeness, browser interaction and physical playback gates remain.
 
 Run `pytest -q -s tests/test_search_acceptance.py` to report category scores.
+
+## Baseline run 48483992128 (0.2.78 engine)
+Exact 25/25 (100% gate passed); typo >=24/25 (95% gate passed; exact count
+not captured by the initial quiet pytest run). Aliases 17/20 and combined
+21/25 failed. Missing aliases: ampersand spoken as 'and', and Led Zeppelin
+IV/4. Combined misses: embedded article, compact AC/DC, and connector aliases.
+Initial fixture expectations retained; corrective ranker changes under test.
