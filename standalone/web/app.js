@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.99";
+const APP_VERSION = "0.2.100";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -2124,7 +2124,7 @@ function showPlanResults(data,intent) {
     loading:"Preparing compound discovery…",
     unsupported:"This complete request cannot be interpreted safely. Try a supported genre with a release period and listening context, or albums by artists similar to one artist; or search the original text.",
     choose_source:catalogRoute?"Choose a music account to search its album catalog.":"Choose a source before searching for the artist. Spotify does not supply similar artists through Music Assistant.",
-    choose_seed:"Select the intended artist. Native catalog search may omit some accounts or mapped results.",
+    choose_seed:"Select the intended artist. Catalog album and song credits help rank matching names, but do not establish identity. Some catalog results may be missing.",
     choose_library:"Choose a music account for catalog discovery, or browse the shared library by genre.",
     choose_genre:"Choose a verified library genre. Broader genre names do not establish a narrower style.",
     scope_unsupported:"This discovery route is unavailable within your selected filters. Change profile or service yourself, or search the original text.",
