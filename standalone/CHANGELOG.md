@@ -1,3 +1,9 @@
+## 0.2.73 — Search foundation artist identity correction
+
+- Prefer corroborating album and song artist credits when multiple artists share a name.
+- Keep conflicting native artist identities separate and preserve bounded fallback.
+- App-only commissioning correction; no playback changes.
+
 ## 0.2.72 — Search 2.0 foundation commissioning
 
 - Unified search view and Top Result, normalized artist matching, deterministic

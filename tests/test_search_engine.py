@@ -138,3 +138,42 @@ def test_unconfigured_profile_provider_does_not_search_other_accounts(monkeypatc
     result = server.search_v2("Eagles", provider="spotify", profile="alexis")
     assert not result["artists"]
     assert result["top_result"] is None
+
+def test_namesake_artist_loses_to_credited_artist_for_article_variants():
+    correct = media("spotify--account://artist/band", "Eagles")
+    namesake = media("spotify--account://artist/other", "The Eagles")
+    unrelated = media("spotify--account://artist/wrong", "Eagles")
+    tracks = [
+        {"uri": "spotify://track/1", "name": "Hotel California",
+         "artists": [{"name": "Eagles", "uri": correct["uri"]}]},
+        {"uri": "spotify://track/2", "name": "Take It Easy",
+         "artists": [{"name": "Eagles", "uri": correct["uri"]}]},
+    ]
+    for query in ("Eagles", "The Eagles"):
+        result = rank(query, {"artists": [namesake, unrelated, correct], "tracks": tracks}, 40)
+        assert result["top_result"]["item"]["uri"] == correct["uri"]
+
+
+def test_apple_name_credit_is_valid_without_native_artist_id():
+    artists = [media("apple_music://artist/other", "The Eagles"),
+               media("apple_music://artist/band", "Eagles")]
+    tracks = [{"uri": "apple_music://track/1", "name": "Hotel California",
+               "artists": [{"name": "Eagles", "uri": "apple_music--account://artist/Eagles"}]}]
+    assert rank("The Eagles", {"artists": artists, "tracks": tracks}, 40)[
+        "top_result"
+    ]["item"]["uri"] == artists[1]["uri"]
+
+
+def test_unsupported_ambiguous_exact_artist_triggers_bounded_fallback():
+    calls = []
+
+    def retrieve(term):
+        calls.append(term)
+        if term == "The Eagles":
+            return {"artists": [media("artist/1", "The Eagles"), media("artist/2", "Eagles")]}
+        return {"artists": [media("artist/3", "Eagles")],
+                "tracks": [media("track/1", "Hotel California", "Eagles")]}
+
+    result = enhanced_search("The Eagles", retrieve, 40, ())
+    assert calls == ["The Eagles", "Eagles"]
+    assert result["top_result"]["item"]["name"] == "Eagles"
