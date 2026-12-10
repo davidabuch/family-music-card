@@ -732,3 +732,70 @@ test('progressive interrupted stream preserves received snapshot, not stale quer
   await run('runSearch()');
   assert.equal(run('state.rendered.length'),0);
 });
+
+
+test('settled typing expands local Beatles albums into full catalog without explicit submit', async () => {
+  const {run} = standalone();
+  run(`state.view="search";$("#searchInput").value="Beatles";
+    state.searchCalls=[];state.rendered=[];
+    state.manualTimers=new Map();state.timerSeq=0;
+    window.setTimeout=(fn,ms)=>{const id=++state.timerSeq;state.manualTimers.set(id,{fn,ms});return id};
+    window.clearTimeout=id=>state.manualTimers.delete(id);
+    state.fireTimer=async()=>{const [id,t]=state.manualTimers.entries().next().value;state.manualTimers.delete(id);await t.fn()};
+    showSearchResults=()=>state.rendered.push(state.searchResults);
+    api=async path=>{state.searchCalls.push(path);return {albums:Array.from({length:path.includes("stage=library")?2:40},(_,i)=>({name:"Album "+i})),search_meta:{stage:path.includes("stage=library")?"library":"full"}}};
+    scheduleSearchPreview();
+  `);
+  assert.equal(run('[...state.manualTimers.values()][0].ms'),350);
+  await run('state.fireTimer()');
+  assert.equal(run('state.searchCalls.length'),1);
+  assert.equal(run('state.searchResults.albums.length'),2);
+  assert.equal(run('state.searchResults.search_meta.full_pending'),true);
+  assert.equal(run('[...state.manualTimers.values()][0].ms'),550);
+  await run('state.fireTimer()');
+  for(let i=0;i<8;i++) await Promise.resolve();
+  assert.equal(run('state.searchCalls.length'),2);
+  assert.equal(run('state.searchResults.albums.length'),40);
+});
+
+test('a newer query or profile invalidates scheduled catalog expansion', async () => {
+  const {run} = standalone();
+  run(`state.view="search";$("#searchInput").value="Beatles";state.searchCalls=[];
+    state.manualTimers=new Map();state.timerSeq=0;
+    window.setTimeout=(fn,ms)=>{const id=++state.timerSeq;state.manualTimers.set(id,{fn,ms});return id};
+    window.clearTimeout=id=>state.manualTimers.delete(id);
+    showSearchResults=()=>{};
+    api=async path=>{state.searchCalls.push(path);return {search_meta:{stage:"library"}}};
+    scheduleSearchPreview();
+    state.first=[...state.manualTimers.values()][0].fn;
+  `);
+  await run('state.first()');
+  run('state.second=[...state.manualTimers.values()].at(-1).fn;cancelSearch();state.searchProfile="david";state.second()');
+  assert.equal(run('state.searchCalls.length'),1);
+});
+
+test('explicit submit during identical catalog request does not duplicate dispatch', () => {
+  const {run} = standalone();
+  run(`$("#searchInput").value="Beatles";
+    state.searchController=new AbortController();state.searchFullKey=searchScopeKey();
+    state.calls=0;runSearch=()=>state.calls++;
+    submitSearch();
+  `);
+  assert.equal(run('state.calls'),0);
+  run('state.searchProfile="david";submitSearch()');
+  assert.equal(run('state.calls'),1);
+});
+
+test('automatic retry is limited to admission refusals and never upstream errors', async () => {
+  const {run} = standalone();
+  run(`state.delays=[];waitCatalogAdmission=async ms=>state.delays.push(ms);
+    state.attempts=0;state.signal=new AbortController().signal;
+    state.load=async()=>{state.attempts++;if(state.attempts<3){const error=new Error("busy");error.status=503;throw error}return "ok"};
+  `);
+  assert.equal(await run('retryCatalogAdmission(state.load,state.signal,true)'),"ok");
+  assert.equal(run('state.attempts'),3);
+  assert.equal(run('state.delays.join(",")'),"2000,4000");
+  run('state.attempts=0;state.load=async()=>{state.attempts++;throw new Error("provider failure")}');
+  await assert.rejects(run('retryCatalogAdmission(state.load,state.signal,true)'),/provider failure/);
+  assert.equal(run('state.attempts'),1);
+});

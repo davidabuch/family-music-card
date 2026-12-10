@@ -1506,7 +1506,7 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
     }
   }).catch(() => {
     if (previewOnly && current()) {
-      body.innerHTML = '<div class="empty">Library preview unavailable. Tap Search for the full catalog.</div>';
+      body.innerHTML = '<div class="empty">Library preview unavailable. Searching the catalog shortly.</div>';
     }
   }) : Promise.resolve();
   try {
