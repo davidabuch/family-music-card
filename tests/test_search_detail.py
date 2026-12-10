@@ -455,19 +455,23 @@ def test_era_shared_seed_requires_explicit_scoped_source(monkeypatch):
         return [item("album", "1", year=1976, album_type="album")]
 
     monkeypatch.setattr(server.client, "command", command)
-    data = server.search_detail("library://artist/1", "david", era="1970-1979")
+    data = server.search_detail("library://artist/1", era="1970-1979")
     assert data["catalog"] is None
     assert data["era"]["choose_source"] is True
     assert len(calls) == 1
     assert [c["uri"] for c in data["catalog_choices"]] == [
-        "library://artist/1", f"{APPLE}://artist/1"
+        "library://artist/1", f"{APPLE}://artist/1", f"{ALEXIS}://artist/1"
     ]
-    data = server.search_detail("library://artist/1", "david",
+    data = server.search_detail("library://artist/1",
                                 catalog=f"{APPLE}://artist/1", era="1970-1979")
     assert data["era"]["matched"] == 1
-    with pytest.raises(ValueError):
-        server.search_detail("library://artist/1", "david",
-                             catalog=f"{ALEXIS}://artist/1", era="1970-1979")
+    with pytest.raises(ValueError, match="not linked"):
+        server.search_detail("library://artist/1",
+                             catalog=f"{APPLE}://artist/unlinked", era="1970-1979")
+    with pytest.raises(ValueError, match="outside selected search scope"):
+        server.search_detail("library://artist/1", "david", era="1970-1979")
+    with pytest.raises(ValueError, match="outside selected account"):
+        server.search_detail(f"{ALEXIS}://artist/1", "david", era="1970-1979")
 
 
 @pytest.mark.parametrize("era", ["1970", "1971-1979", "1970-1980",
