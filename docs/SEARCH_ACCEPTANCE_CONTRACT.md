@@ -23,3 +23,7 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
 - Restore suppressed library matches without claiming personal favorite ownership or
   substituting another account. Show an explicit account completeness limitation on
   MA 2.10.15. Verify native instance URI resolution before deployment.
+
+- Recording consolidation requires authoritative identity and compatible metadata;
+  all original sources remain explicitly selectable, distinct recordings/editions
+  remain separate, and favorites/recents/legacy playback remain unchanged.

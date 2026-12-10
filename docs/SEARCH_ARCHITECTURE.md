@@ -35,3 +35,11 @@ personal playlist or favorite ownership from merged mappings. MA selects one ins
 per streaming domain before applying an explicit instance filter; personal catalog
 completeness is not guaranteed. No silent account substitution. Playback authority
 remains with MA; a catalog URI is not a guarantee of stream availability.
+
+## Recording consolidation
+Only tracks with a single valid ISRC and compatible version, credited artists,
+title, duration (within two seconds for every grouped source) and explicitness
+are consolidated. Albums require a single shared barcode and compatible metadata.
+Missing or conflicting identifiers/edition fields remain separate. Each original
+URI remains selectable; no new playback authority or automatic retry. Grouping
+occurs before result limits. Search version labels distinguish editions.

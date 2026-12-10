@@ -45,3 +45,20 @@ artist first despite credit evidence for the correct Eagles. FAILED identity gat
 fix-forward on commissioning line. Fleetwood Mak retrieved correct artist but slow
 (~8.1 seconds connector wall time) and no Top Result; performance remains pending.
 0.2.73 proposed because Supervisor updates remote apps by increasing version.
+
+## 0.2.73 live verification
+PR #124 merged e6d921c117ee47ff58c47f483dfc571341bf281a; tested tree
+398a73058677a8e35a07f8cb933af4378ced42b9, CI run 48475173837 green.
+Supervisor and /api/info and /api/health confirmed 0.2.73, 19 players.
+Eagles Everyone: library artist 147; The Eagles Everyone: Spotify artist
+0ECwFtbIWEVNwjlrfc6xoL, matching the real band's known library mapping.
+David Apple and David Spotify also returned correct artist. Backend identity gate
+HA OBSERVED; actual iOS browser and speaker playback not physically commissioned.
+Roam unavailable at baseline, other eight native speakers available; no stimulus.
+
+## 0.2.74 design evidence
+Live Hotel California metadata: Apple studio ISRC USEE11300195 and Spotify
+2013 remaster USEE11300353, both 391s, distinct; Apple and Spotify MTV 1994
+ISRC USWWW0202466, both 432s, matching version. Spotify repeats remaster on
+multiple compilations. Albums lack Spotify barcodes in observed sample, so
+unknown editions remain separate. Never collapse by title alone.
