@@ -62,6 +62,7 @@ def test_unknown_or_negative_constraints_never_silently_dropped(query):
     ("smooth jazz for dinner", "Jazz", "Jazz", 0),
     ("acoustic folk for dinner", "Folk & Acoustic", "", 1),
     ("jazz for dinner", "Not Jazz", "", 0),
+    ("jazz for dinner", "Not Jazz", "Jazz", 0),
     ("jazz for dinner", "Dinner Jazz Jazz Jazz", "", 2),
     ("relaxing jazz for dinner", "Unwind Jazz", "", 2),
 ])
