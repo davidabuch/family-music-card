@@ -159,3 +159,19 @@ and combined 21/25. Generic alias/phrase changes produced 25/25 exact, 20/20
 aliases, 24/25 typos, 25/25 combined (CI 48484274626 Python passed; Ruff
 fixture-line failure repaired). Proposed release 0.2.79; final CI and HA
 verification pending. No production promotion of failing candidate.
+
+## 0.2.79 release gate
+PR #130 merged b94099320287d994f1a3aa6936e698ef98d55962; tested tree
+199be686cf955cff7058b84ca50595e4644276cc matched. CI 48484528733 green.
+Oliver's Room actively playing; app-only update deferred to avoid interrupting
+bedtime playback. Production remained 0.2.78 at this check. No live alias
+commissioning yet.
+
+## 0.2.80 availability candidate
+Read-only MA library search returned Sleeping Baby Lullabies Vol.III,
+library://album/2066, Apple mapping l.JXomtau, available=true; top-level
+available absent. Earlier observed playback failure and missing Apple catalog
+page do not agree with the saved mapping. Do not mark it permanently removed
+based on the mapping or an empty query. New evidence labels preserve item and
+source identities; no extra upstream probe or playback stimulus. Independent
+55-case acceptance tranche added; final CI and live tests pending.

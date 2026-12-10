@@ -1,3 +1,12 @@
+## 0.2.80 — Availability evidence and acceptance benchmark
+
+- Distinguish provider-reported availability, reported unavailability and
+  unknown evidence. Library mapping status is not verified playback.
+- Prefer stronger availability evidence within a proven recording group while
+  retaining every source. No automatic deletion, playback retry or provider call.
+- Add 55 independent deterministic recording, availability and resilience cases
+  to the existing 95 relevance cases.
+
 ## 0.2.79 — Acceptance-driven relevance corrections
 
 - Match spoken "and" against ampersand-style names, compare terminal Roman

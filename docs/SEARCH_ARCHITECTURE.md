@@ -95,3 +95,15 @@ Alias comparison adds internal conjunction equivalence and terminal Roman/decima
 suffix equivalence (II–XX), below exact equality. Combined artist/title matching
 compares full phrases in both orders in addition to existing reordered terms.
 Identity, provider requests and playback URIs are not rewritten by alias scoring.
+
+## Availability evidence
+Search-only metadata distinguishes reported_available, reported_unavailable
+and unknown from exact native URI mappings, or all mappings for shared library
+items. Scoped library copies use their selected mapping, not another account's
+status. A reported flag is not verified playback; stale library items can still
+report true. Show marked unavailable or unverified labels and preserve original
+sources. Within a verified recording group prefer reported available, then
+unknown, then unavailable as primary; retain every source URI. No automatic
+removal, playback retry, extra provider request or persistent blacklist. Actual
+provider failures may be hidden by the upstream global search API; do not infer
+permanent catalog removal from temporary transport failures or empty search.
