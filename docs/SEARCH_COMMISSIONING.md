@@ -87,3 +87,20 @@ physical playback NOT RUN. No playback stimulus or MA configuration changes.
 Bounded cache, in-flight sharing, search admission, browser abort and timing
 metadata implemented. Cold upstream latency and progressive delivery outstanding.
 Candidate CI and live measurements pending.
+
+## 0.2.75 live evidence
+PR #126 merged 22259e2e0171d85101b45f97e3f951243426f05e, matched tested tree
+fd974bf38e0e10381a09a07be2e9901c22b7c922, CI run 48481135533 green. Supervisor,
+/api/info and /api/health 0.2.75, 19 players. Five repeated search cache hits
+0–1 ms at application; prior queried app misses 7–236 ms, MA possibly warm.
+New catalog queries Norah Jones Come Away With Me, Dire Straits Sultans of Swing,
+Miles Davis Kind of Blue, Daft Punk Digital Love: origin 6582, 6855, 6847,
+6716 ms; MA 6514, 6775, 6775, 6652 ms, respectively. Correct top results all
+four. Cold catalog latency FAILED subsecond target, dominated by MA. Connector
+wall time not browser latency. Read-only MA library-only Eag returned Eagles and
+other local items, confirming supported preview path. No playback stimulus.
+
+## 0.2.76 candidate
+Library-only typeahead and progressive full submission implemented. Full catalog
+still waits on MA. Candidate CI and live verification pending. iOS browser
+interaction and physical playback remain NOT RUN.
