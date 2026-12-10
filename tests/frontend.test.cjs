@@ -1009,3 +1009,88 @@ test('era review carries exact range and fails closed on an older response', asy
   assert.equal(run('state.playCalls'),0);
   assert.equal(run('state.discoveryCalls'),0);
 });
+
+test('genre intent recognizes explicit and common style phrases without guessing mood', () => {
+  const {run} = standalone();
+  for(const [query,seed,kind,from,to] of [
+    ["classic rock from the 1970s","classic rock","albums",1970,1979],
+    ["Acoustic folk music","Acoustic folk","tracks",null,null],
+    ["genre: bebop","bebop","tracks",null,null],
+    ["Show me jazz albums in 1959","jazz","albums",1959,1959],
+    ["genre: blues artists","blues","artists",null,null],
+  ]) {
+    const d=run("parseGenreIntent("+JSON.stringify(query)+")");
+    assert.equal(d.seed,seed,query);assert.equal(d.kind,kind,query);
+    assert.equal(d.era?.from??null,from,query);assert.equal(d.era?.to??null,to,query);
+  }
+  for(const query of ["Rock","Jazz","Hotel California","Eagles albums from the 1970s",
+      "relaxing jazz for dinner","songs like Dreams","rock songs from 1970s","rock from 1975s"]) {
+    assert.equal(run("parseGenreIntent("+JSON.stringify(query)+")"),null,query);
+  }
+  assert.equal(run('parseGenreIntent("genre:").seed'),"");
+});
+
+test('genre lookup is one bounded request and requires explicit genre selection', async () => {
+  const {run} = standalone();
+  run(`state.view="search";$("#searchInput").value="classic rock from the 1970s";
+    state.requests=[];showGenreResults=()=>{};
+    globalThis.URLSearchParams=class {
+      constructor(values){this.values=values}
+      toString(){return JSON.stringify(this.values)}
+    };
+    api=async path=>{
+      const params=JSON.parse(path.split("?")[1]);state.requests.push(params);
+      return {scope:"shared_library",query:params.q,kind:params.kind,era_range:params.era,
+        status:params.genre?"returned":"choose_genre",choices:[{id:"12",name:"Classic Rock"}],
+        selected:params.genre?{id:"12",name:"Classic Rock"}:null,
+        items:params.genre?[{uri:"library://album/1"}]:[]};
+    };
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.requests.length'),1);
+  assert.equal(run('state.requests[0].q'),"classic rock");
+  assert.equal(run('state.requests[0].genre'),"");
+  assert.equal(run('state.requests[0].era'),"1970-1979");
+  assert.equal(run('state.searchResults.items.length'),0);
+  await run('runGenreSearch(activeGenreIntent(),"12")');
+  assert.equal(run('state.requests.length'),2);
+  assert.equal(run('state.searchResults.items[0].uri'),"library://album/1");
+  assert.equal(run('$("#searchInput").value'),"classic rock from the 1970s");
+});
+
+test('genre scope refusal, literal rollback and stale responses preserve existing boundaries', async () => {
+  const {run} = standalone();
+  run(`state.view="search";$("#searchInput").value="genre: jazz";
+    state.searchProfile="david";state.calls=0;showGenreResults=()=>{};
+    api=async()=>{state.calls++;return {}};
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.calls'),0);
+  assert.equal(run('state.searchResults.status'),"scope_unsupported");
+  assert.equal(run('state.searchProfile'),"david");
+  run('state.literalSearchQuery=$("#searchInput").value');
+  assert.equal(run('activeGenreIntent()'),null);
+  run('state.literalSearchQuery=null;state.searchEngine="legacy"');
+  assert.equal(run('activeGenreIntent()'),null);
+  run(`state.searchEngine="2";state.searchProfile="all";
+    globalThis.URLSearchParams=class {constructor(v){}toString(){return "fixture"}};
+    api=()=>new Promise(resolve=>{state.finishGenre=resolve});
+  `);
+  const pending=run('runSearch()');
+  run('state.searchProfile="david";state.finishGenre({scope:"shared_library",query:"jazz",kind:"tracks",era_range:"",choices:[],items:[],status:"returned"})');
+  await pending;
+  assert.notEqual(run('state.searchResults.status'),"returned");
+});
+
+test('genre search does not accept unverified or old-origin responses', async () => {
+  const {run} = standalone();
+  run(`state.view="search";$("#searchInput").value="genre: jazz";
+    showGenreResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){}toString(){return "fixture"}};
+    api=async()=>({scope:"shared_library",query:"jazz",kind:"tracks",era_range:"",
+      choices:[],selected:{id:"99"},items:[{uri:"library://track/1"}],status:"returned"});
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  assert.equal(run('state.searchResults.items.length'),0);
+});

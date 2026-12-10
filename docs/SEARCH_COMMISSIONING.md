@@ -280,3 +280,9 @@ PR #139 head 2b3599387f5716168ff479b99c036a8f522dffd6 CI 48593563876 success (29
 
 ## 0.2.89 candidate
 Artist album-era grammar and validated server-side filtering. Live preflight confirms Apple Eagles 20 artist album entries with integer reported years, including 1970s albums, distinct deluxe editions, later compilations and an explicitly Single version classified as album. No original recording-year claim. Shared artist requires explicit catalog; no top-song request. Exact range and candidate evidence counts verified in tests; CI, deployment and live era API pending.
+
+## 0.2.89 release
+PR #140 corrected head 2dc4000f582031d63a6973a6a4b4a46de8e0e887 CI 48596192341 green (304 Python tests, 16 subtests, Node and WebKit); exact main 0b405a2bc49bc28db9bbb1f8e2e72923d309b5bf CI 48596523131 green; eight app/test blob identities matched. Supervisor/runtime/index/JS/worker 0.2.89, 19 players. Live era results: shared Eagles explicit source selection; Apple David 9/20 albums in 1970–1979, Spotify David 8/16; Apple Beatles 1969 6/74; Eagles 1900 zero, successful catalog listing. No top tracks in era responses; nested exact Hotel California expanded album 19 tracks; Spotify related song regression 25. Invalid period and foreign account refused. PR #140 comment 7593401278. Original album year may differ from edition year. Paused room preserved, actual iPhone/physical playback NOT RUN.
+
+## 0.2.90 candidate
+Native MA genre documentation and the installed MA frontend show genre library listing and integer genre-filtered media listing capabilities. The genre taxonomy is shared-library only, not all remote catalog music. Candidate adds exact verified genre choices, bounded library item listing and genre/era album filtering; no scope widening or playback. Installed backend schema and live genre coverage must be demonstrated after CI and safe deployment. No direct credential extraction. Mood/context deferred pending evidence.

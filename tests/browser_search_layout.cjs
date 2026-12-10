@@ -53,6 +53,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         const catalogRequests=[];
         const discoveryRequests=[];
         const eraRequests=[];
+        const genreRequests=[];
         let holdArtistDiscovery = false;
         let releaseArtistDiscovery = null;
         await page.addInitScript(()=>{
@@ -69,6 +70,18 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/info")json={frontend:"standalone",version:"test"};
           if(url.pathname==="/api/state")json={players:[{player_id:"fixture",name:"Test speaker",state:"idle",available:true}],queues:[]};
           if(url.pathname==="/api/play"){playRequests.push(route.request().postDataJSON());json={accepted:true};}
+          if(url.pathname==="/api/search-genre"){
+            const q=url.searchParams.get("q"), kind=url.searchParams.get("kind");
+            const chosen=url.searchParams.get("genre"), era=url.searchParams.get("era");
+            const genre={id:"12",name:"Classic Rock"};
+            genreRequests.push({q,kind,chosen,era});
+            const items=!chosen?[]:kind==="artists"?[artist]:kind==="tracks"?tracks:
+              fullAlbums.slice(0,2).map(a=>({...a,year:1976,album_type:"album"}));
+            json={scope:"shared_library",query:q,kind,era_range:era,choices:[genre],
+              selected:chosen?genre:null,items,status:chosen?"returned":"choose_genre",
+              ...(chosen&&era?{era_stats:{from:1970,to:1979,scanned:3,matched:2,
+                outside_era:1,other_release:0,unknown_year:0}}:{})};
+          }
           if(url.pathname==="/api/search-discovery"){
             discoveryRequests.push({uri:url.searchParams.get("uri"),catalog:url.searchParams.get("catalog")});
             if (url.searchParams.get("uri")===artist.uri && !url.searchParams.get("catalog")) {
@@ -305,6 +318,46 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.ok(catalogRequests.length && catalogRequests.every(q=>q==="Eagles"));
         await page.locator("#closeSearchDetail").click();
         assert.equal(await page.locator("#searchInput").inputValue(),"Eagles albums from the 1970s");
+        await page.locator("#clearSearch").click();
+        catalogRequests.length=0;
+        await page.locator("#searchInput").fill("classic rock from the 1970s");
+        await page.locator(".genre-intent").filter({hasText:"1970–1979"}).waitFor();
+        await page.locator("[data-genre-choice]").filter({hasText:"Classic Rock"}).waitFor();
+        assert.deepEqual(genreRequests.at(-1),{q:"classic rock",kind:"albums",chosen:"",era:"1970-1979"});
+        assert.equal(await page.locator('#searchBody [data-search-kind]').count(),0);
+        await page.locator("[data-genre-choice]").first().click();
+        await page.locator("#searchBody .detail-notice").filter({hasText:"2 matching albums"}).waitFor();
+        assert.deepEqual(genreRequests.at(-1),{q:"classic rock",kind:"albums",chosen:"12",era:"1970-1979"});
+        assert.equal(await page.locator('#searchBody [data-search-kind="albums"] .playable').count(),2);
+        assert.equal(await page.locator("[data-genre-kind]").count(),0);
+        await page.locator('#searchBody [data-search-kind="albums"] .playable').first().click();
+        await page.locator("#searchDetail .detail-track").first().waitFor();
+        await page.locator("#closeSearchDetail").click();
+        assert.equal(await page.locator('#searchBody [data-search-kind="albums"] .playable').count(),2);
+        assert.equal(await page.locator("#searchInput").inputValue(),"classic rock from the 1970s");
+        assert.equal(catalogRequests.length,0,"genre must not fan out to catalog search");
+        assert.equal(playRequests.length,playCount);
+        await page.locator("#clearSearch").click();
+        await page.locator("#searchInput").fill("genre: classic rock");
+        await page.locator("[data-genre-choice]").first().click();
+        await page.locator('#searchBody [data-search-kind="tracks"] .playable').first().waitFor();
+        await page.locator('[data-genre-kind="artists"]').click();
+        await page.locator('#searchBody [data-search-kind="artists"] .playable').first().waitFor();
+        assert.equal(genreRequests.at(-1).kind,"artists");
+        const genreCount=genreRequests.length;
+        await page.locator("#searchOptions > summary").click();
+        await page.locator('[data-search-profile="david"]').click();
+        await page.locator("#searchBody .detail-notice").filter({hasText:"shared library"}).waitFor();
+        assert.equal(genreRequests.length,genreCount);
+        assert.equal(await page.locator("#searchBody .playable").count(),0);
+        await page.locator("#literalSearch").click();
+        await page.locator(".genre-intent").waitFor({state:"detached"});
+        await page.waitForFunction(()=>document.querySelector("#searchBody [data-search-kind]")!==null);
+        assert.ok(catalogRequests.includes("genre: classic rock"));
+        assert.equal(playRequests.length,playCount);
+        // Restore Everyone before continuing the existing short-input scope tests.
+        await page.locator("#searchOptions > summary").click();
+        await page.locator('[data-search-profile="all"]').click();
         await page.locator("#clearSearch").click();
         await page.locator("#searchInput").fill("Ea");
 

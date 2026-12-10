@@ -1,3 +1,10 @@
+## 0.2.90 — Library genre discovery
+
+- Recognize explicit genre searches and common style phrases such as classic rock from the 1970s.
+- Browse Music Assistant's populated music genres, then explicitly select a verified genre identity and media category.
+- Genre-plus-era queries filter reported album years; no inference of original recording dates, mood or genre membership.
+- Shared-library scope only (Everyone / All services); no automatic scope widening. Literal and classic search remain available.
+
 ## 0.2.89 — Artist albums by release year
 
 - Recognize explicit artist album queries for a year or decade.

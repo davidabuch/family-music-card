@@ -505,3 +505,113 @@ def test_era_listing_failure_distinct_from_zero_matches(monkeypatch):
     assert data["section_states"] == {"albums": "request_failed"}
     assert data["era"]["matched"] == 0
     assert data["albums"] == []
+
+def _genre_fixture(ident="12", name="Classic Rock", content_type="music"):
+    return {"uri": f"library://genre/{ident}", "media_type": "genre",
+            "name": name, "content_type": content_type}
+
+
+def _genre_album(ident, year, album_type="album"):
+    return {"uri": f"library://album/{ident}", "media_type": "album",
+            "name": f"Album {ident}", "year": year, "album_type": album_type}
+
+
+def test_genre_choice_requires_native_music_taxonomy_and_no_automatic_listing(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        return [_genre_fixture(), _genre_fixture("13", "Rock"),
+                _genre_fixture("14", "Rock", "podcast"),
+                _genre_fixture("invalid"), _genre_fixture()]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_genre("classic rock")
+    assert data["status"] == "choose_genre"
+    assert data["choices"] == [{"id": "12", "name": "Classic Rock"},
+                               {"id": "13", "name": "Rock"}]
+    assert not data["items"] and data["selected"] is None
+    assert calls == [("music/genres/library_items", {
+        "search": "classic rock", "content_type": "music", "hide_empty": True,
+        "limit": 26, "offset": 0, "summary": False,
+    })]
+
+
+def test_genre_era_uses_verified_library_ids_and_album_years(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/genres/library_items":
+            return [_genre_fixture()]
+        return [_genre_album("1", 1970), _genre_album("2", 1979, "compilation"),
+                _genre_album("3", 1980), _genre_album("4", None),
+                _genre_album("5", 1976, "single"), _genre_album("1", 1970),
+                item("album", "6", year=1975, album_type="album")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_genre("classic rock", kind="albums",
+                               genre_id="12", era="1970-1979")
+    assert data["selected"] == {"id": "12", "name": "Classic Rock"}
+    assert data["status"] == "limited"
+    assert [a["uri"] for a in data["items"]] == ["library://album/1", "library://album/2"]
+    assert data["era_stats"] == {"from": 1970, "to": 1979, "scanned": 5,
+                                 "unknown_year": 1, "outside_era": 1,
+                                 "other_release": 1, "matched": 2}
+    assert calls[-1] == ("music/albums/library_items", {
+        "genre": 12, "limit": 201, "offset": 0, "summary": False,
+    })
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("profile,provider", [("david", "all"), ("all", "apple"),
+                                             ("kaelah", "spotify")])
+def test_genre_does_not_widen_account_or_provider_scope(monkeypatch, profile, provider):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No genre read outside Everyone/All"))
+    result = server.search_genre("jazz", profile, provider)
+    assert result["status"] == "scope_unsupported"
+    assert result["items"] == [] and result["choices"] == []
+
+
+def test_genre_rejects_unverified_choice_and_invalid_requests(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append(name)
+        return [_genre_fixture()]
+
+    monkeypatch.setattr(server.client, "command", command)
+    with pytest.raises(ValueError, match="verified search results"):
+        server.search_genre("rock", genre_id="13")
+    assert calls == ["music/genres/library_items"]
+    calls.clear()
+    for kwargs in ({"genre_id": "0"}, {"genre_id": "1;2"}, {"kind": "playlists"},
+                   {"era": "1970-1979"}, {"kind": "albums", "era": "1970-1980"},
+                   {"profile": "invalid"}):
+        with pytest.raises(ValueError):
+            server.search_genre("rock", **kwargs)
+    assert not calls
+
+
+def test_genre_bounded_listing_and_failure_distinction(monkeypatch):
+    def command(name, **args):
+        if name == "music/genres/library_items":
+            return [_genre_fixture()]
+        return [{"uri": f"library://track/{i}", "media_type": "track",
+                 "name": f"Track {i}"} for i in range(1, 102)]
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_genre("rock", genre_id="12")
+    assert result["status"] == "limited" and len(result["items"]) == 100
+
+    def failed(name, **args):
+        if name == "music/genres/library_items":
+            return [_genre_fixture()]
+        raise server.MAError("temporary")
+
+    monkeypatch.setattr(server.client, "command", failed)
+    result = server.search_genre("rock", genre_id="12")
+    assert result["status"] == "request_failed" and result["selected"]["id"] == "12"
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: [])
+    assert server.search_genre("rock")["status"] == "empty_or_unconfirmed"
