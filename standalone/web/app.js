@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.91";
+const APP_VERSION = "0.2.92";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1081,6 +1081,34 @@ function parseGenreIntent(query) {
   return {seed:text,kind,era};
 }
 
+function parseCuratedIntent(query) {
+  const text=String(query || "").trim().replace(/^(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+/i,"");
+  if (text.length>160) return null;
+  if (/^(?:genres\s*(?:&|and)\s*moods|browse moods)$/i.test(text))
+    return {seed:"",mode:"categories"};
+  if (/^(?:recommended stations|personal stations)$/i.test(text))
+    return {seed:"",mode:"stations"};
+  const explicit=/^(?:discover|mood)\s*:\s*(.*)$/i.exec(text);
+  if (explicit) return explicit[1].length<=80?{seed:explicit[1].trim(),mode:"context"}:null;
+  // Recognize a narrow contextual request, not arbitrary title phrases.
+  // Actual category/station names are returned by the provider, not guessed.
+  const mood="(?:relaxing|relaxed|calm|upbeat|energetic|chill|sleepy|romantic|peaceful)";
+  const occasion="(?:dinner|a party|party|bedtime|sleep|studying|study|working out|workout|focus|cooking|relaxing|a road trip|road trip)";
+  const context=new RegExp("^(.*?)\\s+(?:appropriate\\s+)?for\\s+"+occasion+"$","i").exec(text);
+  const prefix=context?context[1]:text;
+  const modifier=new RegExp("^"+mood+"\\s+","i");
+  const style=prefix.replace(modifier,"").toLowerCase().replace(/\s+music$/,"");
+  if (text.length<=80 && (context || modifier.test(prefix)) &&
+      (style==="music" || GENRE_INTENT_NAMES.has(style)))
+    return {seed:text,mode:"context"};
+  return null;
+}
+
+function activeCuratedIntent(query = String($("#searchInput").value || "").trim()) {
+  return state.searchEngine === "2" && state.literalSearchQuery !== query
+    ? parseCuratedIntent(query) : null;
+}
+
 function activeGenreIntent(query = String($("#searchInput").value || "").trim()) {
   return state.searchEngine === "2" && state.literalSearchQuery !== query
     ? parseGenreIntent(query) : null;
@@ -1802,9 +1830,135 @@ async function runGenreSearch(intent,genreId="",kind=intent.kind,automatic=false
   }
 }
 
+function showCuratedResults(data,intent) {
+  const body=$("#searchBody");
+  const key=searchScopeKey();
+  const raw=$("#searchInput").value.trim();
+  const sources=Array.isArray(data.sources)?data.sources:[];
+  const categories=Array.isArray(data.categories)?data.categories:[];
+  const items=Array.isArray(data.items)?data.items:[];
+  const source=data.source;
+  const selected=data.selected;
+  const review=items.find(item=>item.uri===data.review_uri);
+  const active=()=>state.searchResults===data && searchScopeKey()===key && state.view==="search";
+  const label=source?.kind==="stations"?"station":"playlist";
+  const notes={
+    loading:"Loading provider discovery…",
+    choose_source:"Choose a music service and account. No other account will be queried.",
+    scope_unsupported:"No source supports this discovery mode within the selected profile and service. Change the filters yourself or use literal search.",
+    choose_category:"Choose a native Spotify category.",
+    empty_or_unconfirmed:"No entries returned by this provider. The provider may not expose this discovery catalog.",
+    request_failed:"Provider discovery unavailable. Retry or choose another source.",
+    limited:"Some entries could not be verified or the result limit was reached."
+  };
+  const sourceButtons=sources.map((entry,i)=>'<button type="button" class="artist-source'+
+    (entry.id===source?.id?' active':'')+'" data-curated-source="'+i+
+    '" aria-pressed="'+String(entry.id===source?.id)+'">'+escapeHtml(entry.label)+'</button>').join("");
+  const categoryGroup=(title,group)=>group.length?'<section class="artist-listing"><h3>'+
+    title+'</h3><div class="artist-sources">'+group.map(entry=>'<button type="button" class="artist-source'+
+    (entry.id===selected?.id?' active':'')+'" data-curated-category="'+categories.indexOf(entry)+
+    '" aria-pressed="'+String(entry.id===selected?.id)+'">'+escapeHtml(entry.name)+'</button>').join("")+
+    '</div></section>':"";
+  const matches=entry=>Array.isArray(entry.matched_terms)&&entry.matched_terms.length>0;
+  const matchedCategories=categories.filter(matches);
+  const matchedItems=items.filter(matches);
+  const browseCategories=categories.filter(entry=>!matches(entry));
+  const browseItems=items.filter(entry=>!matches(entry));
+  const noNameMatch=intent.seed && (categories.length||items.length) &&
+    !matchedCategories.length && !matchedItems.length;
+  body.innerHTML='<div class="relation-intent curated-intent"><strong>Explore curated music</strong><p>'+
+    escapeHtml(intent.seed|| (intent.mode==="stations"?"Recommended stations":"Genres & moods"))+
+    ' · Provider categories, playlists and personal stations. Name matches are not verified mood, audio or genre classifications.</p>'+
+    '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>'+
+    (sourceButtons?'<div class="artist-sources" aria-label="Discovery sources">'+sourceButtons+'</div>':"")+
+    (source?.kind==="stations"?'<p class="detail-notice">Personal stations returned for '+escapeHtml(source.label)+
+      '; not a general mood catalog.</p>':"")+
+    (notes[data.status]?'<p class="detail-notice">'+escapeHtml(notes[data.status])+'</p>':"")+
+    (data.limited&&data.status!=="limited"?'<p class="detail-notice">Some entries were omitted or the limit was reached.</p>':"")+
+    (noNameMatch?'<p class="detail-notice">No name matches for this request. Other provider choices are shown for browsing, not as mood recommendations.</p>':"")+
+    (review?'<div class="relation-intent curated-review"><strong>'+escapeHtml(review.name)+
+      '</strong><p>'+escapeHtml(source?.label||"")+' · Selected '+label+
+      '. Playback is a separate action.</p><button type="button" class="artist-source" id="playCurated">Play '+label+'</button></div>':"")+
+    categoryGroup("Categories matching request words",matchedCategories)+
+    categoryGroup(intent.seed?"Other native categories":"Native categories",browseCategories)+
+    (matchedItems.length?searchSection("Names matching request words","playlists",matchedItems,true,0,true):"")+
+    (browseItems.length?searchSection(intent.seed?"Other provider "+label+"s":"Provider "+label+"s","playlists",browseItems,true,0,true):"")+
+    (data.status==="request_failed"?'<button type="button" class="artist-source" id="curatedRetry">Retry discovery</button>':"");
+  body.querySelector("#literalSearch")?.addEventListener("click",()=>{
+    if (searchScopeKey()!==key) return;
+    state.literalSearchQuery=raw;
+    void submitSearch();
+  });
+  body.querySelectorAll("[data-curated-source]").forEach(button=>button.addEventListener("click",()=>{
+    const next=sources[Number(button.dataset.curatedSource)];
+    if (active()&&next&&data.status!=="loading"&&next.id!==source?.id)
+      void runCuratedSearch(intent,next.id);
+  }));
+  body.querySelectorAll("[data-curated-category]").forEach(button=>button.addEventListener("click",()=>{
+    const next=categories[Number(button.dataset.curatedCategory)];
+    if (active()&&next&&source&&data.status!=="loading"&&next.id!==selected?.id)
+      void runCuratedSearch(intent,source.id,next.id);
+  }));
+  body.querySelector("#curatedRetry")?.addEventListener("click",()=>{
+    if(active())void runCuratedSearch(intent,source?.id||"",selected?.id||"");
+  });
+  body.querySelectorAll('[data-search-kind="playlists"]').forEach(section=>
+    wirePlayable(section,[items],null,item=>{
+      if(!active())return;
+      state.searchResults={...data,review_uri:item.uri};
+      showCuratedResults(state.searchResults,intent);
+      scrollSearchToTop();
+    }));
+  const play=body.querySelector("#playCurated");
+  play?.addEventListener("click",()=>{
+    if(active()&&review&&source&&String(review.uri).startsWith(source.id+"://playlist/"))
+      void playItem(review,play);
+  });
+}
+
+async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false) {
+  const prior=state.searchResults?.curated_mode&&state.searchResults.query===intent.seed&&
+    state.searchResults.mode===intent.mode?state.searchResults:null;
+  cancelSearch();
+  syncClearSearch();
+  const loading={curated_mode:true,query:intent.seed,mode:intent.mode,status:"loading",
+    sources:prior?.sources||[],source:prior?.sources?.find(s=>s.id===sourceId)||null,
+    categories:sourceId===prior?.source?.id?prior.categories||[]:[],
+    selected:prior?.categories?.find(c=>c.id===categoryId)||null,items:[]};
+  const controller=new AbortController();
+  const id=state.searchRequestId;
+  const key=searchScopeKey();
+  state.searchController=controller;
+  state.searchFullKey=key;
+  const current=()=>id===state.searchRequestId&&!controller.signal.aborted&&
+    searchScopeKey()===key&&state.view==="search";
+  const show=data=>{state.searchResults=data;showCuratedResults(data,intent);};
+  show(loading);
+  try {
+    const params=new URLSearchParams({q:intent.seed,mode:intent.mode,profile:state.searchProfile,
+      provider:state.provider,source:sourceId,category:categoryId});
+    const data=await retryCatalogAdmission(()=>api("/api/search-curated?"+params,{signal:controller.signal}),
+      controller.signal,automatic);
+    if(!current())return;
+    if(data?.scope!=="provider_curated"||data.query!==intent.seed||data.mode!==intent.mode||
+      !Array.isArray(data.sources)||!Array.isArray(data.categories)||!Array.isArray(data.items)||
+      (sourceId?data.source?.id!==sourceId:!!data.source||data.categories.length>0||data.items.length>0)||
+      (categoryId&&data.status!=="request_failed"&&data.selected?.id!==categoryId)||
+      data.items.some(item=>!sourceId||!String(item.uri).startsWith(sourceId+"://playlist/")))
+      throw new Error("Provider discovery response unavailable");
+    show({...data,curated_mode:true});
+  }catch(error){
+    if(current())show({...loading,status:"request_failed"});
+  }finally{
+    if(state.searchController===controller){state.searchController=null;state.searchFullKey=null;}
+  }
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
+  const curated=activeCuratedIntent();
+  if(curated){showCuratedResults(data.curated_mode?data:{},curated);return;}
   const genre = activeGenreIntent();
   if (genre) {showGenreResults(data.genre_mode?data:{},genre);return;}
   const intent = activeRelationIntent();
@@ -1959,6 +2113,15 @@ function cancelSearch() {
 
 function scheduleSearchPreview() {
   const query = $("#searchInput").value.trim();
+  const curated=activeCuratedIntent(query);
+  if(curated){
+    const key=searchScopeKey(query);
+    state.searchPreviewTimer=window.setTimeout(()=>{
+      state.searchPreviewTimer=null;
+      if(state.view==="search"&&searchScopeKey()===key)void runCuratedSearch(curated,"","",true);
+    },550);
+    return;
+  }
   const genre = activeGenreIntent(query);
   if (genre) {
     const key=searchScopeKey(query);
@@ -2076,6 +2239,8 @@ async function readCatalogStream(path, options, onSnapshot) {
 }
 
 async function runSearch({previewOnly = false, autoExpand = false, automatic = false} = {}) {
+  const curated=activeCuratedIntent();
+  if(curated)return runCuratedSearch(curated,"","",automatic);
   const genre=activeGenreIntent();
   if (genre) return runGenreSearch(genre,"",genre.kind,automatic);
   // Automatic expansion is called only by the scope- and generation-checked
