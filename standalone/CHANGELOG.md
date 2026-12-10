@@ -1,3 +1,10 @@
+## 0.2.95 — Wider contextual playlist catalog
+
+- Add an explicit wider playlist catalog action for structured contextual requests on the selected Spotify or Apple Music instance.
+- Search the original phrase first and at most one bounded facet-derived alternate; preserve all request facets for title-only ranking and disclose query provenance.
+- Keep native category results and Apple stations separate, with an instant return to previously loaded curated results. No account fallback or automatic playback.
+- Explain Music Assistant's streaming-instance selection, mapped-library suppression and empty/partial-result limitations.
+
 ## 0.2.94 — Combined contextual discovery
 
 - After explicit Spotify account selection, retrieve complementary native categories for structured contextual requests.
