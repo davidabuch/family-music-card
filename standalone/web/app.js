@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.88";
+const APP_VERSION = "0.2.89";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1020,9 +1020,35 @@ function parseRelationIntent(query) {
   return {kind, seed:(match[3] || "").trim()};
 }
 
+function parseEraIntent(query) {
+  const text = String(query || "").trim();
+  if (text.length > 160) return null;
+  const stripped = text.replace(/^(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+/i,"");
+  const patterns = [
+    /^(.+?)\s+albums\s+(?:from|released in|in)\s+(?:the\s+)?((?:18|19|20)\d{2}s?)$/i,
+    /^albums\s+by\s+(.+?)\s+(?:from|released in|in)\s+(?:the\s+)?((?:18|19|20)\d{2}s?)$/i,
+    /^((?:18|19|20)\d{2}s?)\s+albums\s+by\s+(.+)$/i,
+  ];
+  for (let i=0;i<patterns.length;i++) {
+    const match = patterns[i].exec(stripped);
+    if (!match) continue;
+    const seed = (i===2 ? match[2] : match[1]).trim();
+    const period = i===2 ? match[1] : match[2];
+    const from = Number(period.slice(0,4));
+    const decade = /s$/i.test(period);
+    if (!seed || (decade && from%10!==0)) return null;
+    return {kind:"artists",seed,era:{from,to:decade?from+9:from}};
+  }
+  return null;
+}
+
 function activeRelationIntent(query = String($("#searchInput").value || "").trim()) {
   return state.searchEngine === "2" && state.literalSearchQuery !== query
-    ? parseRelationIntent(query) : null;
+    ? parseRelationIntent(query) || parseEraIntent(query) : null;
+}
+
+function eraLabel(era) {
+  return era.from === era.to ? String(era.from) : era.from + "–" + era.to;
 }
 
 function searchArtistKey(name) {
@@ -1089,7 +1115,9 @@ function searchCorrectionMarkup(data) {
 function applySearchCorrection(data) {
   if (state.searchResults !== data || !data?.suggested_query) return;
   const intent = activeRelationIntent();
-  $("#searchInput").value = intent ? (intent.kind === "artists" ? "Artists like " : "Songs like ") + data.suggested_query : data.suggested_query;
+  $("#searchInput").value = intent?.era
+    ? data.suggested_query + " albums from " + intent.era.from + (intent.era.from===intent.era.to?"":"s")
+    : intent ? (intent.kind === "artists" ? "Artists like " : "Songs like ") + data.suggested_query : data.suggested_query;
   state.literalSearchQuery = null;
   state.artistFilter = null;
   state.searchType = "all";
@@ -1261,7 +1289,7 @@ function detailDuration(seconds) {
 function renderSearchDetail() {
   const context = state.searchDetail;
   if (!context) return;
-  $("#searchDetailTitle").textContent = context.kind === "artists" ? "Artist" : "Album details";
+  $("#searchDetailTitle").textContent = context.era ? "Albums by release year" : context.kind === "artists" ? "Artist" : "Album details";
   $("#closeSearchDetail").textContent = context.parent ? (context.parent.kind === "artists" ? "‹ Artist" : "‹ Song") : "‹ Search";
   if (context.kind === "artists") {
     renderArtistDetail(context);
@@ -1426,6 +1454,22 @@ function backSearchDetail() {
   $("#searchDetail").scrollTop = context.parentScroll;
 }
 
+function eraDetailMarkup(context) {
+  const era = context.data?.era;
+  const label = eraLabel(context.era);
+  let summary = "Reported album release years, not original song recording dates.";
+  if (era?.choose_source) summary = "Choose a catalog above to see albums released in this period.";
+  else if (era && context.data?.section_states?.albums !== "request_failed") {
+    summary = era.matched + " matching albums from " + era.scanned + " verified catalog entries. " +
+      (era.unknown_year ? era.unknown_year + " without a valid year excluded. " : "") +
+      (era.outside_era ? era.outside_era + " outside the period excluded. " : "") +
+      (era.other_release ? era.other_release + " singles, EPs or other releases excluded. " : "") +
+      summary + " Provider dates and release classifications may vary.";
+  }
+  return '<div class="relation-intent era-summary"><strong>' + escapeHtml(label) +
+    '</strong><p>' + escapeHtml(summary) + '</p></div>';
+}
+
 function renderArtistDetail(context) {
   const {item,data,error} = context;
   const artist = data?.selected || item;
@@ -1455,7 +1499,7 @@ function renderArtistDetail(context) {
       (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') + '</div>');
     if (items.length) groups.push({kind,items});
   };
-  add(data?.tracks_label || "Top songs","tracks",tracks,"top_tracks",true);
+  if (!context.era) add(data?.tracks_label || "Top songs","tracks",tracks,"top_tracks",true);
   const albumGroups = [
     ["Albums","album"], ["Singles and EPs","single"], ["Compilations","compilation"],
     ["Live albums","live"], ["Other releases","other"]
@@ -1465,6 +1509,9 @@ function renderArtistDetail(context) {
       ? !["album","single","ep","compilation","live"].includes(album.album_type)
       : type === "single" ? ["single","ep"].includes(album.album_type) : album.album_type === type);
     if (group.length) add(title,"albums",group,"");
+  }
+  if (context.era && data && !data.era?.choose_source && !albums.length && data.section_states?.albums !== "request_failed") {
+    sections.push('<p class="detail-notice">No verified albums in this release-year range were returned by this source.</p>');
   }
   if (data && status("albums")) sections.push('<p class="detail-notice">' + escapeHtml(status("albums")) + '</p>');
   const retry = error || Object.values(data?.section_states || {}).some(s=>s==="request_failed");
@@ -1476,17 +1523,18 @@ function renderArtistDetail(context) {
     '</p></div></div>' +
     (sources ? '<div class="artist-sources" aria-label="Artist catalog source">' + sources + '</div>' : '') +
     (data ? '<p class="detail-notice">Catalog entries returned by this source; completeness is not guaranteed. Different editions remain separate.</p>' : '') +
-    (data && state.searchEngine === "2" ? renderDiscoveryMarkup(context) : "") +
+    (context.era ? eraDetailMarkup(context) : "") +
+    (data && state.searchEngine === "2" && !context.era ? renderDiscoveryMarkup(context) : "") +
     (error ? '<p class="detail-notice">' + escapeHtml(error) + '</p>'
       : !data ? '<div class="empty">Loading artist catalog…</div>' : sections.join("")) +
     (retry ? '<button type="button" id="retrySearchDetail">Retry catalog</button>' : '');
   wireDiscovery(body,context);
   body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>
-    void openSearchDetail(item,"artists",{catalog:chosen,replace:true,choices,discover:context.autoDiscover && !data}));
+    void openSearchDetail(item,"artists",{catalog:chosen,replace:true,choices,era:context.era,discover:context.autoDiscover && !data}));
   body.querySelectorAll("[data-artist-source]").forEach(button=>button.addEventListener("click",()=>{
     const choice = choices[Number(button.dataset.artistSource)];
     if (state.searchDetail !== context || !choice || choice.uri === chosen) return;
-    void openSearchDetail(item,"artists",{catalog:choice.uri,replace:true,choices});
+    void openSearchDetail(item,"artists",{catalog:choice.uri,replace:true,choices,era:context.era});
   }));
   [...body.querySelectorAll("[data-search-kind]")].filter(section=>!section.closest("[data-discovery-list]")).forEach((section,index)=>{
     const {kind,items} = groups[index];
@@ -1510,6 +1558,7 @@ async function openSearchDetail(item, kind, options = {}) {
     parent:options.parent || (options.replace ? previous?.parent : null),
     parentScroll:options.parent ? $("#searchDetail").scrollTop : previous?.parentScroll,
     catalog:options.catalog || "",choices:options.choices || [],autoDiscover:options.discover === true,
+    era:kind === "artists" ? options.era || null : null,
     scrollTop:previous?.scrollTop ?? $("#searchScroll").scrollTop};
   state.searchDetail = context;
   state.searchDetailController = controller;
@@ -1523,11 +1572,15 @@ async function openSearchDetail(item, kind, options = {}) {
     const params = new URLSearchParams({uri:item.uri,profile:context.profile,
       provider:context.provider,source:detailSourceHint(item)});
     if (context.catalog) params.set("catalog",context.catalog);
+    if (context.era) params.set("era",context.era.from+"-"+context.era.to);
     const data = await retryCatalogAdmission(
       () => api("/api/search-detail?" + params, {signal:controller.signal}), controller.signal, true);
     if (state.searchDetail !== context || controller.signal.aborted ||
         state.view !== "search" || searchScopeKey() !== context.key) return;
     if (!data?.selected?.uri) throw new Error("Music details unavailable");
+    if (context.era && (data.era?.from !== context.era.from || data.era?.to !== context.era.to)) {
+      throw new Error("Release-year results unavailable. Retry catalog.");
+    }
     context.data = data;
     // Explicit seed selection authorizes a bounded read, never playback.
     // Keep a shared seed as the anchor so a native source is explicitly chosen.
@@ -1561,7 +1614,7 @@ function showRelationSeeds(data,intent) {
   const key = searchScopeKey();
   const query = $("#searchInput").value.trim();
   const noun = intent.kind === "artists" ? "artist" : "song";
-  const label = intent.kind === "artists" ? "Find similar artists" : "Find similar songs";
+  const label = intent.era ? "Albums released in " + eraLabel(intent.era) : intent.kind === "artists" ? "Find similar artists" : "Find similar songs";
   const items = Array.isArray(data[intent.kind]) ? data[intent.kind].slice(0,40) : [];
   const note = relationNotice(data,intent);
   body.innerHTML = '<div class="relation-intent"><strong>' + label + '</strong>' +
@@ -1583,7 +1636,7 @@ function showRelationSeeds(data,intent) {
   const section = body.querySelector("[data-search-kind]");
   if (section) wirePlayable(section,[items.flatMap(item=>[item,...(item.search_sources || [])])],null,item=>{
     if (state.searchResults !== data || searchScopeKey() !== key || state.view !== "search") return;
-    return openSearchDetail(item,intent.kind,{discover:true});
+    return openSearchDetail(item,intent.kind,{discover:!intent.era,era:intent.era});
   });
 }
 
