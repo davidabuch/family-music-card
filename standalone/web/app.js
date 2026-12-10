@@ -12,6 +12,7 @@ const state = {
   searchRequestId: 0,
   searchController: null,
   searchPreviewTimer: null,
+  searchPreferenceEpoch: 0,
   searchResults: null,
   artistFilter: null,
   favoritesProvider: "all",
@@ -265,6 +266,7 @@ function setView(view) {
       void loadFavorites();
     }
   }
+  if (view === "search") syncSearchPreferences();
   if (view === "recents") loadRecents();
   if (view === "wholehouse") renderWholeHouse();
 }
@@ -788,7 +790,7 @@ function findItem(uri, collections) {
   return null;
 }
 
-function wirePlayable(container, collections) {
+function wirePlayable(container, collections, onAccepted = null) {
   // Artwork proxy requests can be temporarily rejected during a large grid load.
   // Retry failed images with bounded backoff instead of leaving blank tiles.
   container.querySelectorAll(".playable img").forEach((img) => {
@@ -807,7 +809,7 @@ function wirePlayable(container, collections) {
   container.querySelectorAll(".playable").forEach((button) => {
     button.addEventListener("click", async () => {
       const item = findItem(button.dataset.uri, collections);
-      if (item) await playItem(item, button);
+      if (item) await playItem(item, button, onAccepted);
     });
   });
 }
@@ -823,7 +825,7 @@ function markStarting(button) {
   button.appendChild(feedback);
 }
 
-async function playItem(item, button) {
+async function playItem(item, button, onAccepted = null) {
   const qid = queueId();
   if (!qid || !item?.uri) return;
   state.pendingUri = item.uri;
@@ -833,6 +835,8 @@ async function playItem(item, button) {
       method: "POST",
       body: JSON.stringify({queue_id: qid, media: item.uri}),
     });
+    // Optional search preference recording cannot affect playback success.
+    try { onAccepted?.(item); } catch (_) {}
     showToast(`Starting ${item.name || "music"}`);
     setView("now");
     await refreshState();
@@ -1043,9 +1047,103 @@ function applySearchCorrection(data) {
   void runSearch();
 }
 
+const SEARCH_PREFERENCE_PROFILES = new Set(["david", "kaelah", "alexis"]);
+const SEARCH_PREFERENCE_LIMIT = 48;
+
+function preferenceKey(profile) {
+  return SEARCH_PREFERENCE_PROFILES.has(profile)
+    ? "family-music-search-preferences-v1-" + profile : null;
+}
+
+function validPreferenceUri(uri) {
+  return typeof uri === "string" && uri.length <= 240 &&
+    /^[a-z0-9_][a-z0-9_-]*:\/\/(artist|album|track)\/[^\s]+$/i.test(uri);
+}
+
+function readSearchPreferences(profile) {
+  const key = preferenceKey(profile);
+  if (!key) return {enabled:false, entries:[]};
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "null");
+    if (value?.enabled !== true) return {enabled:false, entries:[]};
+    const entries = Array.isArray(value.entries) ? value.entries : [];
+    return {enabled:true, entries:entries.filter(entry =>
+      Array.isArray(entry) && entry.length === 2 && validPreferenceUri(entry[0]) &&
+      Number.isInteger(entry[1]) && entry[1] > 0 && entry[1] <= 10
+    ).slice(-SEARCH_PREFERENCE_LIMIT)};
+  } catch (_) { return {enabled:false, entries:[]}; }
+}
+
+function writeSearchPreferences(profile, value) {
+  const key = preferenceKey(profile);
+  if (!key) return false;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (_) { return false; }
+}
+
+function recordSearchPreference(profile, epoch, item) {
+  if (state.searchProfile !== profile || state.searchPreferenceEpoch !== epoch ||
+      state.searchEngine !== "2") return;
+  const prefs = readSearchPreferences(profile);
+  if (!prefs.enabled || !validPreferenceUri(item?.uri)) return;
+  const keys = new Set([item.uri, ...(item.artists || []).map(a => a?.uri)]
+    .filter(validPreferenceUri));
+  const entries = new Map(prefs.entries);
+  for (const key of keys) {
+    const count = Math.min(10, (entries.get(key) || 0) + 1);
+    entries.delete(key);
+    entries.set(key, count);
+  }
+  writeSearchPreferences(profile, {enabled:true,
+    entries:[...entries].slice(-SEARCH_PREFERENCE_LIMIT)});
+}
+
+function personalizeSearchItems(items, kind, topUri, prefs) {
+  if (!prefs.enabled || !["tracks", "albums"].includes(kind)) return items;
+  const counts = new Map(prefs.entries);
+  const score = item => {
+    const sources = [item, ...(item.search_sources || [])];
+    const exact = Math.max(0, ...sources.map(source => counts.get(source.uri) || 0));
+    const artist = Math.max(0, ...sources.flatMap(source =>
+      (source.artists || []).map(a => counts.get(a?.uri) || 0)));
+    return exact * 2 + artist;
+  };
+  // Reorder only contiguous equal-relevance runs; never move the server's
+  // Top Result, alter identity, promote weak matches or change provider routing.
+  const out = [...items];
+  for (let start = 0; start < out.length;) {
+    const relevance = out[start].search_relevance;
+    if (!Number.isInteger(relevance) || relevance < 75 || out[start].uri === topUri) {
+      start++;
+      continue;
+    }
+    let end = start + 1;
+    while (end < out.length && out[end].search_relevance === relevance &&
+           out[end].uri !== topUri) end++;
+    const run = out.slice(start, end).sort((a, b) => score(b) - score(a));
+    out.splice(start, end - start, ...run);
+    start = end;
+  }
+  return out;
+}
+
+function syncSearchPreferences() {
+  const enabledProfile = state.searchEngine === "2" && preferenceKey(state.searchProfile);
+  $("#searchPreferenceControls").hidden = !enabledProfile;
+  const prefs = readSearchPreferences(state.searchProfile);
+  $("#personalizeSearch").checked = !!enabledProfile && prefs.enabled;
+  $("#resetSearchPreferences").disabled = !prefs.enabled || !prefs.entries.length;
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
+  const profile = state.searchProfile;
+  const epoch = state.searchPreferenceEpoch;
+  const prefs = state.searchEngine === "2" ? readSearchPreferences(profile) : {enabled:false, entries:[]};
+  const ranked = (kind, items) => personalizeSearchItems(items, kind, data.top_result?.item?.uri, prefs);
   const titles = {artists: "Artists", albums: "Albums", tracks: "Songs",
     playlists: "Playlists", radio: "Stations"};
   const sections = [];
@@ -1061,13 +1159,13 @@ function showSearchResults() {
       add("Top result", top.kind, [top.item], true);
     }
     for (const kind of ["tracks", "artists", "albums", "playlists", "radio"]) {
-      const items = (data[kind] || []).filter(item =>
+      const items = ranked(kind, data[kind] || []).filter(item =>
         !(top?.kind === kind && item.uri === top.item?.uri));
       add(titles[kind], kind, items.slice(0, 6), kind === "tracks");
     }
   } else {
     const key = SEARCH_TYPES[state.searchType] || "albums";
-    let items = data[key] || [];
+    let items = ranked(key, data[key] || []);
     if (key === "albums" && state.artistFilter) {
       items = items.filter(item => (item.artists || []).some(artist =>
         searchArtistKey(artist.name) === searchArtistKey(state.artistFilter)));
@@ -1097,7 +1195,8 @@ function showSearchResults() {
         button.addEventListener("click", () =>
           openSearchArtist(findItem(button.dataset.uri, [items]))));
     } else {
-      wirePlayable(section, [items.flatMap(item => [item, ...(item.search_sources || [])])]);
+      wirePlayable(section, [items.flatMap(item => [item, ...(item.search_sources || [])])],
+        item => recordSearchPreference(profile, epoch, item));
     }
   });
 }
@@ -1770,10 +1869,26 @@ function startVoiceSearch() {
 
 function wire() {
   syncSearchType();
+  syncSearchPreferences();
+  $("#personalizeSearch").addEventListener("change", () => {
+    ++state.searchPreferenceEpoch;
+    const enabled = $("#personalizeSearch").checked;
+    writeSearchPreferences(state.searchProfile, {enabled, entries:[]});
+    syncSearchPreferences();
+    if (state.searchResults) showSearchResults();
+  });
+  $("#resetSearchPreferences").addEventListener("click", () => {
+    ++state.searchPreferenceEpoch;
+    writeSearchPreferences(state.searchProfile, {enabled:readSearchPreferences(state.searchProfile).enabled, entries:[]});
+    syncSearchPreferences();
+    if (state.searchResults) showSearchResults();
+  });
   const engineToggle = $("#classicSearch");
   engineToggle.checked = state.searchEngine === "legacy";
   engineToggle.addEventListener("change", () => {
+    ++state.searchPreferenceEpoch;
     state.searchEngine = engineToggle.checked ? "legacy" : "2";
+    syncSearchPreferences();
     localStorage.setItem("family-music-search-engine", state.searchEngine);
     state.searchType = engineToggle.checked ? "albums" : "all";
     state.artistFilter = null;
@@ -1788,7 +1903,9 @@ function wire() {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
     button.addEventListener("click",()=>{
+      ++state.searchPreferenceEpoch;
       state.searchProfile = button.dataset.searchProfile;
+      syncSearchPreferences();
       localStorage.setItem("family-music-search-profile", state.searchProfile);
       document.querySelectorAll(".search-profile").forEach((node)=>{
         node.classList.toggle("active", node === button);
