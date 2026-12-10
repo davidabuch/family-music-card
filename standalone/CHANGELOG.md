@@ -1,3 +1,9 @@
+## 0.2.102 — Playlist and spelling intent
+
+- Recognize explicit playlist, artist, album and song search qualifiers, plus common playlist prefix/suffix requests, using the existing scoped catalog pipeline.
+- Prefer independently corroborated exact playlist names with a service curator-label hint over single-service artist claims; preserve library/favorite and multi-service credited artists.
+- Offer strongly corroborated one-edit artist alternatives, preserving literal short-name matches and keeping longer corrected queries' literal artists visible. No automatic playback, new account requests or fabricated popularity.
+
 ## 0.2.101 — Live audit: exact-title collisions and artist identity
 
 - Omit known Apple Music name-only artist credit stubs from selectable Search 2.0 artist results, preserving nested credit evidence and real native identities.

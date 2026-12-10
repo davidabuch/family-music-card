@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.101";
+const APP_VERSION = "0.2.102";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1250,7 +1250,8 @@ function searchSection(title, kind, items, row = false, total = 0, showSource = 
 
 function searchCorrectionMarkup(data) {
   if (typeof data?.suggested_query !== "string" || !data.suggested_query.trim()) return "";
-  return '<div class="search-correction">Likely match: <button type="button" id="searchCorrection">' +
+  const prefix=data.correction_reason==="artist_alternative"?"Also try: ":"Likely match: ";
+  return '<div class="search-correction">'+prefix+'<button type="button" id="searchCorrection">' +
     escapeHtml(data.suggested_query) + '</button><span>Search this spelling</span></div>';
 }
 
