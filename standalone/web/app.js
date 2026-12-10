@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.84";
+const APP_VERSION = "0.2.85";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1015,12 +1015,7 @@ function searchArtistKey(name) {
 }
 
 function openSearchArtist(artist) {
-  if (!artist) return;
-  $("#searchInput").value = artist.name;
-  state.artistFilter = artist.name;
-  state.searchType = "albums";
-  syncSearchType();
-  void submitSearch();
+  if (artist) void openSearchDetail(artist,"artists");
 }
 
 function searchAvailabilityLabel(item) {
@@ -1041,8 +1036,9 @@ function searchSourceLabel(item) {
 
 function searchItemMarkup(item, row = false) {
   const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
-  const version = item.version ? '<div class="search-edition">' +
-    escapeHtml(item.version) + '</div>' : "";
+  const edition = [item.version,item.year].filter(Boolean).join(" · ");
+  const version = edition ? '<div class="search-edition">' +
+    escapeHtml(edition) + '</div>' : "";
   const status = searchAvailabilityLabel(item);
   const availability = status ? '<div class="search-edition">' +
     escapeHtml(status) + '</div>' : "";
@@ -1244,6 +1240,12 @@ function detailDuration(seconds) {
 function renderSearchDetail() {
   const context = state.searchDetail;
   if (!context) return;
+  $("#searchDetailTitle").textContent = context.kind === "artists" ? "Artist" : "Album details";
+  $("#closeSearchDetail").textContent = context.parent ? "‹ Artist" : "‹ Search";
+  if (context.kind === "artists") {
+    renderArtistDetail(context);
+    return;
+  }
   const {item,kind,data,error} = context;
   const selected = data?.selected || item;
   const album = data?.album || (kind === "albums" ? item : null);
@@ -1296,7 +1298,7 @@ function renderSearchDetail() {
       : (data.notice ? '<p class="detail-notice">' + escapeHtml(data.notice) + '</p>' : '') +
         (tracks.length ? '<h3>Songs (' + tracks.length + ')</h3><div class="detail-tracks">' + list + '</div>' : '') +
         (data.truncated ? '<p class="detail-notice">Showing up to 200 tracks.</p>' : ''));
-  body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>void openSearchDetail(item,kind));
+  body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>void openSearchDetail(item,kind,{replace:true}));
   body.querySelectorAll("[data-detail-play]").forEach(button=>button.addEventListener("click",async()=>{
     if (state.searchDetail !== context || state.pendingUri || searchScopeKey() !== context.key) return;
     const media = playables[Number(button.dataset.detailPlay)];
@@ -1305,13 +1307,99 @@ function renderSearchDetail() {
   }));
 }
 
-async function openSearchDetail(item, kind) {
-  if (!item?.uri || !["albums","tracks"].includes(kind) || state.view !== "search") return;
+function backSearchDetail() {
+  const context = state.searchDetail;
+  if (!context?.parent) {
+    closeSearchDetail();
+    return;
+  }
+  state.searchDetailController?.abort();
+  state.searchDetailController = null;
+  state.searchDetail = context.parent;
+  renderSearchDetail();
+  $("#searchDetail").scrollTop = context.parentScroll;
+}
+
+function renderArtistDetail(context) {
+  const {item,data,error} = context;
+  const artist = data?.selected || item;
+  const art = mediaImage(artist);
+  const choices = data?.catalog_choices || context.choices || [];
+  const chosen = data?.catalog?.uri || context.catalog;
+  const sources = choices.map((choice,i) =>
+    '<button type="button" class="artist-source' + (choice.uri === chosen ? " active" : "") +
+    '" data-artist-source="' + i + '" aria-pressed="' + String(choice.uri === chosen) +
+    '">' + escapeHtml(choice.label) + '</button>').join("");
+  const tracks = data?.top_tracks || [];
+  const albums = data?.albums || [];
+  const status = key => {
+    const value = data?.section_states?.[key];
+    return value === "request_failed" ? "Listing unavailable. Retry to load again."
+      : value === "limited" ? "Some entries were omitted or the display limit was reached."
+      : value === "empty_or_unconfirmed" ? "No entries returned; availability is unconfirmed." : "";
+  };
+  const sections = [];
+  const groups = [];
+  const add = (title,kind,items,key,row=false) => {
+    const note = status(key);
+    if (!items.length && !note) return;
+    sections.push('<div class="artist-listing">' +
+      (items.length ? searchSection(title + " (" + items.length + ")",kind,items,row)
+        : '<h3>' + escapeHtml(title) + '</h3>') +
+      (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') + '</div>');
+    if (items.length) groups.push({kind,items});
+  };
+  add(data?.tracks_label || "Top songs","tracks",tracks,"top_tracks",true);
+  const albumGroups = [
+    ["Albums","album"], ["Singles and EPs","single"], ["Compilations","compilation"],
+    ["Live albums","live"], ["Other releases","other"]
+  ];
+  for (const [title,type] of albumGroups) {
+    const group = albums.filter(album => type === "other"
+      ? !["album","single","ep","compilation","live"].includes(album.album_type)
+      : type === "single" ? ["single","ep"].includes(album.album_type) : album.album_type === type);
+    if (group.length) add(title,"albums",group,"");
+  }
+  if (data && status("albums")) sections.push('<p class="detail-notice">' + escapeHtml(status("albums")) + '</p>');
+  const retry = error || Object.values(data?.section_states || {}).some(s=>s==="request_failed");
+  const body = $("#searchDetailBody");
+  body.innerHTML = '<div class="detail-hero"><div class="detail-art artist-art">' +
+    (art ? '<img src="' + escapeHtml(art) + '" alt="">' : '♪') +
+    '</div><div class="detail-heading"><h2>' + escapeHtml(artist.name || "Artist") +
+    '</h2><p>' + escapeHtml(data?.catalog?.label || searchSourceLabel(artist)) +
+    '</p></div></div>' +
+    (sources ? '<div class="artist-sources" aria-label="Artist catalog source">' + sources + '</div>' : '') +
+    (data ? '<p class="detail-notice">Catalog entries returned by this source; completeness is not guaranteed. Different editions remain separate.</p>' : '') +
+    (error ? '<p class="detail-notice">' + escapeHtml(error) + '</p>'
+      : !data ? '<div class="empty">Loading artist catalog…</div>' : sections.join("")) +
+    (retry ? '<button type="button" id="retrySearchDetail">Retry catalog</button>' : '');
+  body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>
+    void openSearchDetail(item,"artists",{catalog:chosen,replace:true,choices}));
+  body.querySelectorAll("[data-artist-source]").forEach(button=>button.addEventListener("click",()=>{
+    const choice = choices[Number(button.dataset.artistSource)];
+    if (state.searchDetail !== context || !choice || choice.uri === chosen) return;
+    void openSearchDetail(item,"artists",{catalog:choice.uri,replace:true,choices});
+  }));
+  body.querySelectorAll("[data-search-kind]").forEach((section,index)=>{
+    const {kind,items} = groups[index];
+    wirePlayable(section,[items],null,media=>{
+      if (state.searchDetail !== context || searchScopeKey() !== context.key) return;
+      return openSearchDetail(media,kind,{parent:context});
+    });
+  });
+}
+
+async function openSearchDetail(item, kind, options = {}) {
+  if (!item?.uri || !["artists","albums","tracks"].includes(kind) || state.view !== "search") return;
   state.searchDetailController?.abort();
   const controller = new AbortController();
+  const previous = state.searchDetail;
   const context = {item,kind,profile:state.searchProfile,epoch:state.searchPreferenceEpoch,
     provider:state.provider,key:searchScopeKey(),data:null,error:null,
-    scrollTop:state.searchDetail?.scrollTop ?? $("#searchScroll").scrollTop};
+    parent:options.parent || (options.replace ? previous?.parent : null),
+    parentScroll:options.parent ? $("#searchDetail").scrollTop : previous?.parentScroll,
+    catalog:options.catalog || "",choices:options.choices || [],
+    scrollTop:previous?.scrollTop ?? $("#searchScroll").scrollTop};
   state.searchDetail = context;
   state.searchDetailController = controller;
   closeSearchOptions();
@@ -1323,10 +1411,12 @@ async function openSearchDetail(item, kind) {
   try {
     const params = new URLSearchParams({uri:item.uri,profile:context.profile,
       provider:context.provider,source:detailSourceHint(item)});
-    const data = await api("/api/search-detail?" + params, {signal:controller.signal});
+    if (context.catalog) params.set("catalog",context.catalog);
+    const data = await retryCatalogAdmission(
+      () => api("/api/search-detail?" + params, {signal:controller.signal}), controller.signal, true);
     if (state.searchDetail !== context || controller.signal.aborted ||
         state.view !== "search" || searchScopeKey() !== context.key) return;
-    if (!data?.selected?.uri) throw new Error("Album details unavailable");
+    if (!data?.selected?.uri) throw new Error("Music details unavailable");
     context.data = data;
     renderSearchDetail();
   } catch (error) {
@@ -2278,7 +2368,7 @@ function wire() {
   syncClearSearch();
   $("#clearSearch").addEventListener("pointerdown", event=>event.preventDefault());
   $("#clearSearch").addEventListener("click", clearSearchText);
-  $("#closeSearchDetail").addEventListener("click", closeSearchDetail);
+  $("#closeSearchDetail").addEventListener("click", backSearchDetail);
   window.visualViewport?.addEventListener("resize", syncSearchViewport);
   window.visualViewport?.addEventListener("scroll", syncSearchViewport);
   window.addEventListener?.("resize", syncSearchViewport);

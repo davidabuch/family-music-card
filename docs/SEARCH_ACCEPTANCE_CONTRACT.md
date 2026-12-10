@@ -80,3 +80,10 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   account/edition substitutions, stale detail suppression. WebKit and actual
   iPhone commissioning required separately. No physical playback stimulus for
   automated commissioning without explicit authorization.
+
+- Artist page: exact artist identity, native album and top-song relations,
+  source/owner visible, source changes restricted to verified mappings and
+  selected profile/service, distinct album editions preserved, partial failure
+  isolated. Library-only and native catalog listing labels differ. Artist to
+  album/song review to artist to original search retains context, and no browse
+  action plays music. CI WebKit and live read-only commissioning required.

@@ -197,3 +197,5 @@
 .detail-track-play{font-size:12px;color:#d4cbc7}
 .search-detail h3,.search-detail h4{font-size:14px;margin:16px 0 6px}
 #retrySearchDetail{display:block;margin:10px auto}
+
+.artist-art{border-radius:50%}.artist-sources{display:flex;flex-wrap:wrap;gap:6px;margin:15px 0 8px}.artist-source{min-height:40px;border-radius:999px;padding:8px 12px;border:1px solid #ffffff26;background:#ffffff0c;color:#eee;font-size:12px;font-weight:700}.artist-source.active{background:#ff375f;border-color:#ff9db0;color:white}.artist-listing{margin:16px 0 20px}.artist-listing .search-edition{color:#c4bbb6}.artist-listing .section h3{margin:0}.artist-listing .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.artist-listing .recent-item{min-height:55px}

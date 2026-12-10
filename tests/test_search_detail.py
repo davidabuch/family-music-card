@@ -163,3 +163,106 @@ def test_bounded_track_list_and_duplicate_removal(monkeypatch):
     monkeypatch.setattr(server.client, "command", command)
     result = server.search_detail(f"{APPLE}://album/123", "david")
     assert result["truncated"] and len(result["tracks"]) == 1
+
+
+def test_artist_uses_native_relations_and_preserves_editions(monkeypatch):
+    artist = item("artist", "136975", name="The Beatles")
+    album = item("album", "1", name="Abbey Road", year=1969, album_type="album")
+    edition = item("album", "2", name="Abbey Road", version="2019 Mix", album_type="album")
+    wrong = item("album", "3", ALEXIS)
+    song = item("track", "4")
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return artist
+        if name == "music/artists/artist_albums":
+            return [album, edition, wrong, album]
+        return [song]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_detail(f"{APPLE}://artist/136975", "david", "apple")
+    assert [name for name, _ in calls] == [
+        "music/item_by_uri", "music/artists/artist_albums", "music/artists/top_tracks"
+    ]
+    assert all(args["provider_instance_id_or_domain"] == APPLE for _, args in calls[1:])
+    assert [a["uri"] for a in data["albums"]] == [
+        f"{APPLE}://album/1", f"{APPLE}://album/2"
+    ]
+    assert data["albums"][0]["year"] == 1969
+    assert data["albums"][0]["album_type"] == "album"
+    assert data["section_states"]["albums"] == "limited"
+    assert data["top_tracks"][0]["uri"] == f"{APPLE}://track/4"
+
+
+def test_saved_artist_offers_verified_native_catalog_and_library(monkeypatch):
+    raw = {"uri": "library://artist/40", "media_type": "artist", "name": "The Beatles",
+           "provider_mappings": [
+               {"provider_instance": APPLE, "item_id": "136975", "available": True},
+               {"provider_instance": APPLE, "item_id": "The Beatles", "available": True},
+               {"provider_instance": ALEXIS, "item_id": "136975", "available": True},
+               {"provider_instance": SPOTIFY, "item_id": "missing", "available": False},
+           ]}
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return raw
+        if args["provider_instance_id_or_domain"] == "library":
+            return [{"uri": "library://album/40", "media_type": "album", "name": "Saved"}] \
+                if name.endswith("artist_albums") else []
+        return [item("album", "1")] if name.endswith("artist_albums") else []
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_detail("library://artist/40")
+    assert data["catalog"]["uri"] == f"{APPLE}://artist/136975"
+    assert [c["uri"] for c in data["catalog_choices"]] == [
+        "library://artist/40", f"{APPLE}://artist/136975", f"{ALEXIS}://artist/136975"
+    ]
+    assert data["albums"][0]["uri"] == f"{APPLE}://album/1"
+    saved = server.search_detail("library://artist/40", catalog="library://artist/40")
+    assert saved["tracks_label"] == "Saved songs"
+    assert saved["albums"][0]["uri"] == "library://album/40"
+    assert calls[-1][0] == "music/artists/artist_tracks"
+    with pytest.raises(ValueError):
+        server.search_detail("library://artist/40", catalog=f"{APPLE}://artist/unlinked")
+
+
+def test_artist_catalog_failure_keeps_other_section_and_scope(monkeypatch):
+    raw = item("artist", "136975", name="The Beatles")
+    raw["provider_mappings"].append(
+        {"provider_instance": ALEXIS, "item_id": "136975", "available": True}
+    )
+
+    def command(name, **args):
+        if name == "music/item_by_uri":
+            return raw
+        if name == "music/artists/artist_albums":
+            raise server.MAError("temporary")
+        return [item("track", "1")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_detail(f"{APPLE}://artist/136975", "david", "apple")
+    assert len(data["catalog_choices"]) == 1
+    assert data["section_states"]["albums"] == "request_failed"
+    assert data["section_states"]["top_tracks"] == "returned"
+    assert data["top_tracks"]
+    with pytest.raises(ValueError):
+        server.search_detail(f"{APPLE}://artist/136975", "david", "apple",
+                             catalog=f"{ALEXIS}://artist/136975")
+
+
+def test_artist_listing_is_bounded(monkeypatch):
+    def command(name, **args):
+        if name == "music/item_by_uri":
+            return item("artist", "1")
+        if name == "music/artists/artist_albums":
+            return [item("album", str(i)) for i in range(201)]
+        return [item("track", str(i)) for i in range(51)]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_detail(f"{APPLE}://artist/1", "david")
+    assert len(data["albums"]) == 200 and len(data["top_tracks"]) == 50
+    assert set(data["section_states"].values()) == {"limited"}

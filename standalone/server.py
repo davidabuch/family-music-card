@@ -64,7 +64,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.84"
+APP_VERSION = "0.2.85"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1072,10 +1072,10 @@ def _detail_route(uri: str, profile: str, provider: str,
     if provider not in ("all", "apple", "spotify"):
         raise ValueError("Unknown search provider")
     match = re.fullmatch(
-        r"([a-zA-Z0-9_-]+)://(album|track)/([a-zA-Z0-9._-]{1,160})", uri
+        r"([a-zA-Z0-9_-]+)://(artist|album|track)/([a-zA-Z0-9._-]{1,160})", uri
     ) if isinstance(uri, str) else None
     if not match:
-        raise ValueError("Expected an exact album or track catalog URI")
+        raise ValueError("Expected an exact artist, album or track catalog URI")
     source, kind, item_id = match.groups()
     domain = source.split("--")[0]
     if source == "library":
@@ -1121,7 +1121,7 @@ def _detail_item(raw: Any, source: str, kind: str,
             return None
         if not isinstance(uri, str) or not re.fullmatch(
             r"(library|apple_music(?:--[a-zA-Z0-9_-]+)?|spotify(?:--[a-zA-Z0-9_-]+)?)"
-            r"://(album|track)/[a-zA-Z0-9._-]{1,160}", uri
+            r"://(artist|album|track)/[a-zA-Z0-9._-]{1,160}", uri
         ):
             return None
         normalized = _normalize_search_item(raw)
@@ -1146,11 +1146,13 @@ def _detail_item(raw: Any, source: str, kind: str,
         value = raw.get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             normalized[key] = value
+    if kind == "album" and isinstance(raw.get("album_type"), str):
+        normalized["album_type"] = raw["album_type"]
     return normalized
 
 
 def search_detail(uri: str, profile: str = "all", provider: str = "all",
-                  source_hint: str = "") -> dict[str, Any]:
+                  source_hint: str = "", catalog: str = "") -> dict[str, Any]:
     """Read the selected item and its actual album, without sending queue commands."""
     source, kind, item_id = _detail_route(uri, profile, provider, source_hint)
     raw = client.command("music/item_by_uri", uri=_detail_uri(source, kind, item_id),
@@ -1158,6 +1160,10 @@ def search_detail(uri: str, profile: str = "all", provider: str = "all",
     selected = _detail_item(raw, source, kind, item_id)
     if not selected:
         raise MAError("Selected item could not be verified in this source")
+    if kind == "artist":
+        return _artist_detail(raw, selected, source, item_id, profile, provider, catalog)
+    if catalog:
+        raise ValueError("Catalog selection is only supported for artists")
     result: dict[str, Any] = {"selected": selected, "album": None, "tracks": [],
                               "notice": "", "truncated": False}
     if kind == "album":
@@ -1254,6 +1260,92 @@ def search_detail(uri: str, profile: str = "all", provider: str = "all",
     except (MAError, ValueError, TimeoutError, OSError):
         result["notice"] = "Album track list unavailable. Try again later."
     return result
+
+
+
+def _artist_detail(raw: dict[str, Any], selected: dict[str, Any], source: str,
+                   item_id: str, profile: str, provider: str,
+                   catalog: str) -> dict[str, Any]:
+    """Browse native artist relations, never another name-based search."""
+    anchor = _detail_uri(source, "artist", item_id)
+    choices = [{
+        "uri": anchor, "source": source, "label": "Saved library" if source == "library"
+        else _artist_source_label(source),
+    }]
+    for owner, instances in FAVORITE_ACCOUNT_INSTANCES.items():
+        if profile not in ("all", owner):
+            continue
+        for instance in instances:
+            if instance == source:
+                continue
+            ids = {m["item_id"] for m in _detail_mappings(raw, instance)
+                   if m.get("available") is True}
+            if len(ids) != 1:
+                continue
+            uri = _detail_uri(instance, "artist", next(iter(ids)))
+            try:
+                _detail_route(uri, profile, provider)
+            except ValueError:
+                continue
+            choices.append({"uri": uri, "source": instance,
+                            "label": _artist_source_label(instance)})
+    # Everyone may browse an explicitly mapped catalog rather than being
+    # trapped in a two-album saved library. Keep the selected source visible.
+    chosen = catalog or (choices[1]["uri"] if source == "library" and len(choices) > 1
+                         else anchor)
+    choice = next((c for c in choices if c["uri"] == chosen), None)
+    if choice is None:
+        raise ValueError("Artist catalog is not linked to the selected identity")
+    listing_source, _, listing_id = _detail_route(chosen, profile, provider)
+    result: dict[str, Any] = {
+        "selected": selected, "catalog": choice, "catalog_choices": choices,
+        "albums": [], "top_tracks": [], "section_states": {},
+        "tracks_label": "Saved songs" if listing_source == "library" else "Top songs",
+        "catalog_completeness_unverified": True,
+    }
+    listings = (
+        ("albums", "album", "artist_albums", 200),
+        ("top_tracks", "track", "artist_tracks" if listing_source == "library"
+         else "top_tracks", 50),
+    )
+    for key, kind, command, limit in listings:
+        try:
+            items = client.command(
+                "music/artists/" + command, item_id=listing_id,
+                provider_instance_id_or_domain=listing_source,
+            )
+            if not isinstance(items, list):
+                raise MAError("Unexpected artist listing")
+            seen: set[str] = set()
+            omitted = False
+            for item in items[:limit]:
+                # The native artist relation is the authority for association.
+                # Some Apple credits have name-based pseudo-URIs; never use
+                # those to resolve an artist or substitute another account.
+                entry = _detail_item(item, listing_source, kind)
+                if not entry or (listing_source == "library" and
+                                 not entry["uri"].startswith("library://")):
+                    omitted = True
+                    continue
+                if entry["uri"] not in seen:
+                    result[key].append(entry)
+                    seen.add(entry["uri"])
+            result["section_states"][key] = (
+                "limited" if omitted or len(items) > limit else
+                "returned" if result[key] else "empty_or_unconfirmed"
+            )
+        except (MAError, TimeoutError, ValueError, OSError):
+            result["section_states"][key] = "request_failed"
+    return result
+
+
+def _artist_source_label(source: str) -> str:
+    service = {"apple_music": "Apple Music", "spotify": "Spotify"}.get(
+        source.split("--")[0], "Catalog"
+    )
+    owner = next((name for name, instances in FAVORITE_ACCOUNT_INSTANCES.items()
+                  if source in instances), "")
+    return f"{service} · {owner.title()}" if owner else service
 
 
 def search_v2(query: str, provider: str = "all", limit: int = 40,
@@ -1873,7 +1965,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(search_detail(query.get("uri", [""])[0],
                                               query.get("profile", ["all"])[0],
                                               query.get("provider", ["all"])[0],
-                                              query.get("source", [""])[0]))
+                                              query.get("source", [""])[0],
+                                              query.get("catalog", [""])[0]))
                 return
             if path == "/api/search-stream":
                 self._serve_search_stream()
