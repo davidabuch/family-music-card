@@ -48,6 +48,8 @@ test("WebKit search results remain visible and scrollable above reduced viewport
       try {
         const page=await context.newPage();
         const playRequests=[];
+        const catalogRequests=[];
+        const discoveryRequests=[];
         let holdArtistDiscovery = false;
         let releaseArtistDiscovery = null;
         await page.addInitScript(()=>{
@@ -58,13 +60,19 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         });
         await page.route("**/api/**",async route=>{
           const url=new URL(route.request().url());
+          if(["/api/search","/api/search-stream"].includes(url.pathname))catalogRequests.push(url.searchParams.get("q"));
           if(url.pathname==="/api/search-stream")return route.continue();
           let json={};
           if(url.pathname==="/api/info")json={frontend:"standalone",version:"test"};
           if(url.pathname==="/api/state")json={players:[{player_id:"fixture",name:"Test speaker",state:"idle",available:true}],queues:[]};
           if(url.pathname==="/api/play"){playRequests.push(route.request().postDataJSON());json={accepted:true};}
           if(url.pathname==="/api/search-discovery"){
-            if (url.searchParams.get("uri")==="apple_music--fixture://artist/1") {
+            discoveryRequests.push({uri:url.searchParams.get("uri"),catalog:url.searchParams.get("catalog")});
+            if (url.searchParams.get("uri")===artist.uri && !url.searchParams.get("catalog")) {
+              json={selected:artist,catalog:null,catalog_choices:[{uri:"apple_music--fixture://artist/1",label:"Apple Music · David"}],
+                artists:[],status:"choose_source"};
+            } else if (url.searchParams.get("uri")==="apple_music--fixture://artist/1" ||
+                url.searchParams.get("uri")===artist.uri) {
               if (holdArtistDiscovery) {
                 await new Promise(resolve=>{releaseArtistDiscovery=resolve;});
               }
@@ -204,6 +212,36 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(await page.locator("#clearSearch").isVisible(),false);
         assert.equal(await page.locator("#searchBody .playable").count(),0);
         assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),true);
+        // Conversational search uses ordinary catalog search for the seed.
+        // Single-response mode avoids a held stream fixture for this case.
+        await page.locator("#searchOptions > summary").click();
+        await page.locator(".search-advanced > summary").click();
+        await page.locator("#singleResponseCatalog").check();
+        await page.locator("#searchOptions > summary").click();
+        catalogRequests.length=0;
+        discoveryRequests.length=0;
+        const playCount=playRequests.length;
+        await page.locator("#searchInput").fill("Artists like Eagles");
+        await page.locator("#searchBody .relation-intent").waitFor();
+        await page.locator('#searchBody [data-search-kind="artists"] .playable').first().waitFor();
+        await page.locator("#searchButton").click();
+        await page.waitForFunction(()=>document.querySelector("#searchBody .relation-intent")!==null);
+        assert.ok(catalogRequests.length>0 && catalogRequests.every(q=>q==="Eagles"));
+        assert.equal(discoveryRequests.length,0,"no discovery before selecting a seed");
+        await page.locator('#searchBody [data-search-kind="artists"] .playable').first().click();
+        await page.locator('section[aria-label="Similar artists"]').filter({hasText:"Choose a linked music source"}).waitFor();
+        assert.deepEqual(discoveryRequests[0],{uri:artist.uri,catalog:""});
+        await page.locator("[data-discovery-source]").first().click();
+        await page.locator('section[aria-label="Similar artists"] .playable').first().waitFor();
+        assert.equal(discoveryRequests.at(-1).catalog,"apple_music--fixture://artist/1");
+        assert.equal(playRequests.length,playCount,"conversational discovery is read-only");
+        await page.locator("#closeSearchDetail").click();
+        assert.equal(await page.locator("#searchInput").inputValue(),"Artists like Eagles");
+        await page.locator("#literalSearch").click();
+        await page.locator("#searchBody .relation-intent").waitFor({state:"detached"});
+        await page.waitForFunction(()=>document.querySelector("#searchBody [data-search-kind]")!==null);
+        assert.ok(catalogRequests.includes("Artists like Eagles"));
+        await page.locator("#clearSearch").click();
         await page.locator("#searchInput").fill("Ea");
 
         await page.locator("#searchOptions > summary").click();
