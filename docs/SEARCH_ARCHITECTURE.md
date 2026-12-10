@@ -147,3 +147,20 @@ explicit submission. Automatic attempts retry admission HTTP 503 at most twice
 (2s, 4s), not provider or stream failures. Search overview remains capped at six
 additional items per category, with a See all count opening the full returned
 category in place, without changing catalog scope or issuing a new search.
+
+## Review before playback
+An explicit clear button cancels the current search, empties text and results,
+resets music type to All (Albums in classic mode), and restores input focus;
+selected family/service remain unchanged. Search album and track cards, including
+source choices, browse instead of playing. A separate in-search detail view
+retains prior query, category, scope and scroll position, aborts stale detail
+reads, and loads /api/search-detail using exact catalog identities. The endpoint
+uses MA music/item_by_uri (allow_update_metadata=false) and album_tracks. Full
+song metadata supplies parent album ID; name-only pseudo URIs are not trusted.
+Named source routes require exact account mappings; merged library track results
+must have same-source and same-edition proof before exposing native playback.
+Shared library retains existing MA routing. Missing details show a notice;
+no guessing, automatic playback or retry of playback. Explicit Play song, Play
+album, and track row buttons use existing playback gateway. Playlist/radio search
+and all non-search playback behavior remain unchanged. Track list capped at 200;
+MA may internally update cached library track numbering during album_tracks.

@@ -72,3 +72,11 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   preview and latest query identity. Enter reuses a matching active full search.
   Bounded retries only on admission rejection. See all opens the returned 40
   album fixtures without additional retrieval. Verify WebKit and iPhone.
+
+- Clear search: one tap empties text and results, cancels outdated work,
+  restores focus, preserves profile/service. Album/song search card taps are
+  read-only; exact native album and track mappings, ordered track list, selected
+  song indication, explicit playback, retained query/results on Back, no cross-
+  account/edition substitutions, stale detail suppression. WebKit and actual
+  iPhone commissioning required separately. No physical playback stimulus for
+  automated commissioning without explicit authorization.
