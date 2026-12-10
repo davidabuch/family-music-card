@@ -378,3 +378,54 @@ def test_failed_search_releases_pending_key():
         "artists": [media("artist/1", "Eagles")], "search_meta": {"status": "results"}
     })
     assert result["search_meta"]["cache"] == "miss"
+
+
+def test_library_preview_is_bounded_and_does_not_fetch_remote_catalog(monkeypatch):
+    calls = []
+    def command(name, **args):
+        calls.append((name, args))
+        return {"artists": [
+            {"uri": "library://artist/147", "name": "Eagles",
+             "provider_mappings": [
+                 {"provider_instance": "spotify--Q5Eakxzw", "provider_domain": "spotify",
+                  "item_id": "band", "available": True},
+                 {"provider_instance": "spotify--ooVGVwHn", "provider_domain": "spotify",
+                  "item_id": "other", "available": True},
+             ]},
+            media("spotify://artist/unexpected", "External"),
+        ], "playlists": [media("library://playlist/7", "Shared playlist")]}
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_v2("Eag", "spotify", 8, "david", library_preview=True)
+    assert len(calls) == 1
+    assert calls[0][1]["providers"] == ["library"]
+    assert calls[0][1]["limit"] == 8
+    assert result["search_meta"]["stage"] == "library"
+    assert [i["uri"] for i in result["artists"]] == ["spotify--Q5Eakxzw://artist/band"]
+    assert not result["playlists"]
+
+
+def test_preview_does_not_resolve_shareable_uri_or_short_input(monkeypatch):
+    def command(*args, **kwargs):
+        raise AssertionError("Preview must not dispatch provider URI")
+    monkeypatch.setattr(server.client, "command", command)
+    for query in ("Ea", "https://open.spotify.com/track/example", "spotify:track:example"):
+        result = server.search_v2(query, library_preview=True)
+        assert result["search_meta"]["upstream_calls"] == 0
+        assert not result["tracks"]
+
+
+def test_preview_cache_does_not_supply_full_catalog(monkeypatch):
+    monkeypatch.setattr(server, "SEARCH_CACHE", server.SearchCache())
+    calls = []
+
+    def command(name, **args):
+        calls.append(args["providers"])
+        return {"artists": [media("library://artist/147", "Eagles")]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    preview = server.cached_library_preview("Eagles")
+    full = server.cached_search_v2("Eagles")
+    assert preview["search_meta"]["stage"] == "library"
+    assert full["search_meta"]["stage"] == "full"
+    assert calls == [["library"], ["library", "apple_music", "spotify"]]
+    assert server.cached_library_preview("Eagles")["search_meta"]["cache"] == "hit"
