@@ -509,3 +509,70 @@ test('search cancellation aborts obsolete requests and advances request identity
   assert.equal(run('state.searchController'),null);
   assert.equal(run('state.searchRequestId'),4);
 });
+
+
+test('typing previews library only and explicit search progressively replaces preview', async () => {
+  const {run} = standalone();
+  run(`
+    state.view = "search";
+    $("#searchInput").value = "Eagles";
+    state.searchCalls = [];
+    state.rendered = [];
+    showSearchResults = () => state.rendered.push(state.searchResults);
+    api = async (path) => {
+      state.searchCalls.push(path);
+      if (path.includes("stage=library")) return {artists:[{name:"Library"}],search_meta:{stage:"library"}};
+      return new Promise(resolve => {state.finishFull = resolve});
+    };
+  `);
+  await run('runSearch({previewOnly:true})');
+  assert.equal(run('state.searchCalls.length'),1);
+  assert.match(run('state.searchCalls[0]'),/stage=library/);
+  assert.equal(run('state.rendered[0].search_meta.full_pending'),false);
+  const full = run('runSearch()');
+  await Promise.resolve();
+  assert.equal(run('state.searchCalls.length'),3);
+  assert.equal(run('state.rendered.at(-1).search_meta.full_pending'),true);
+  run('state.finishFull({artists:[{name:"Full"}],search_meta:{stage:"full"}})');
+  await full;
+  assert.equal(run('state.rendered.at(-1).artists[0].name'),"Full");
+});
+
+test('late preview cannot overwrite full search and failed full retains preview', async () => {
+  const {run} = standalone();
+  run(`
+    $("#searchInput").value = "Eagles";
+    state.rendered = [];
+    showSearchResults = () => state.rendered.push(state.searchResults);
+    api = async path => path.includes("stage=library")
+      ? new Promise(resolve => {state.finishPreview=resolve})
+      : {artists:[{name:"Full"}],search_meta:{stage:"full"}};
+  `);
+  await run('runSearch()');
+  run('state.finishPreview({artists:[{name:"Late"}],search_meta:{stage:"library"}})');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(run('state.rendered.length'),1);
+  assert.equal(run('state.rendered[0].artists[0].name'),"Full");
+  run(`api = async path => {
+    if (path.includes("stage=library")) return {artists:[{name:"Local"}]};
+    throw new Error("catalog unavailable");
+  }`);
+  await run('runSearch()');
+  assert.equal(run('state.rendered.at(-1).artists[0].name'),"Local");
+  assert.equal(run('state.rendered.at(-1).search_meta.full_failed'),true);
+});
+
+test('classic search and short inputs never issue library previews', async () => {
+  const {run} = standalone();
+  run(`$("#searchInput").value="Ea";state.searchCalls=[];
+    api=async path=>{state.searchCalls.push(path);return {}};
+    showSearchResults=()=>{};
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.searchCalls.length'),1);
+  run('state.searchEngine="legacy";$("#searchInput").value="Eagles"');
+  await run('runSearch()');
+  assert.equal(run('state.searchCalls.length'),2);
+  assert.equal(run('state.searchCalls.some(path=>path.includes("stage=library"))'),false);
+});
