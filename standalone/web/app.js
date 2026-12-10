@@ -1790,7 +1790,9 @@ async function runGenreSearch(intent,genreId="",kind=intent.kind,automatic=false
         (genreId && data.status!=="request_failed" && data.selected?.id!==genreId) ||
         (!genreId && (data.selected || data.items.length))) throw new Error("Genre results unavailable");
     // Retain a previously selected identity for retry if the genre query itself fails.
-    show({...data,genre_mode:true,selected:data.selected || (data.status==="request_failed"?loading.selected:null)});
+    show({...data,genre_mode:true,
+      choices:data.status==="request_failed" && !data.choices.length ? loading.choices : data.choices,
+      selected:data.selected || (data.status==="request_failed"?loading.selected:null)});
   } catch (error) {
     if (current()) show({...loading,status:"request_failed"});
   } finally {
