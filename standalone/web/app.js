@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.83";
+const APP_VERSION = "0.2.84";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -16,6 +16,8 @@ const state = {
   searchPreviewTimer: null,
   searchPreferenceEpoch: 0,
   searchResults: null,
+  searchDetail: null,
+  searchDetailController: null,
   artistFilter: null,
   favoritesProvider: "all",
   favoritesProfile: localStorage.getItem("family-music-favorites-profile") || "all",
@@ -256,6 +258,7 @@ function setView(view) {
   const enteringSearch = state.view !== "search" && view === "search";
   if (state.view === "search" && view !== "search") {
     $("#searchInput").blur?.();
+    closeSearchDetail();
     closeSearchOptions();
   }
   if (state.view === "search" && view !== "search" && (state.searchController || state.searchPreviewTimer)) {
@@ -277,6 +280,7 @@ function setView(view) {
   if (view === "search") {
     syncSearchPreferences();
     syncSearchScope();
+    syncClearSearch();
     if (enteringSearch) {
       closeSearchOptions();
       scrollSearchToTop();
@@ -805,7 +809,7 @@ function findItem(uri, collections) {
   return null;
 }
 
-function wirePlayable(container, collections, onAccepted = null) {
+function wirePlayable(container, collections, onAccepted = null, onBrowse = null) {
   // Artwork proxy requests can be temporarily rejected during a large grid load.
   // Retry failed images with bounded backoff instead of leaving blank tiles.
   container.querySelectorAll(".playable img").forEach((img) => {
@@ -824,7 +828,9 @@ function wirePlayable(container, collections, onAccepted = null) {
   container.querySelectorAll(".playable").forEach((button) => {
     button.addEventListener("click", async () => {
       const item = findItem(button.dataset.uri, collections);
-      if (item) await playItem(item, button, onAccepted);
+      if (!item) return;
+      if (onBrowse) await onBrowse(item);
+      else await playItem(item, button, onAccepted);
     });
   });
 }
@@ -1180,6 +1186,159 @@ function catalogProgressNotice(meta) {
     '</div></div>';
 }
 
+function syncClearSearch() {
+  $("#clearSearch").hidden = !$("#searchInput").value;
+}
+
+function resetSearchText() {
+  closeSearchDetail();
+  closeSearchOptions();
+  scrollSearchToTop();
+  cancelSearch();
+  state.searchResults = null;
+  $("#searchBody").innerHTML = "";
+  if (state.artistFilter && searchArtistKey($("#searchInput").value) !==
+      searchArtistKey(state.artistFilter)) {
+    state.artistFilter = null;
+    state.searchType = state.searchEngine === "legacy" ? "albums" : "all";
+    syncSearchType();
+  }
+  syncClearSearch();
+}
+
+function clearSearchText() {
+  $("#searchInput").value = "";
+  state.artistFilter = null;
+  state.searchType = state.searchEngine === "legacy" ? "albums" : "all";
+  syncSearchType();
+  resetSearchText();
+  $("#searchInput").focus?.();
+}
+
+function closeSearchDetail() {
+  const scroll = state.searchDetail?.scrollTop;
+  state.searchDetailController?.abort();
+  state.searchDetailController = null;
+  state.searchDetail = null;
+  $("#searchDetail").hidden = true;
+  $("#searchView").classList.remove("detail-open");
+  $("#searchDetailBody").innerHTML = "";
+  if (scroll !== undefined) $("#searchScroll").scrollTop = scroll;
+}
+
+function detailSourceHint(item) {
+  const domain = String(item?.uri || "").split("://")[0];
+  if (!["apple_music", "spotify"].includes(domain)) return "";
+  const instances = [...new Set((item.provider_instances || []).filter(
+    instance => typeof instance === "string" && instance.startsWith(domain + "--")
+  ))];
+  return instances.length === 1 ? instances[0] : "";
+}
+
+function detailDuration(seconds) {
+  const n = Number(seconds);
+  return Number.isFinite(n) && n > 0
+    ? Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2,"0") : "";
+}
+
+function renderSearchDetail() {
+  const context = state.searchDetail;
+  if (!context) return;
+  const {item,kind,data,error} = context;
+  const selected = data?.selected || item;
+  const album = data?.album || (kind === "albums" ? item : null);
+  const art = mediaImage(album || selected);
+  const title = album?.name || selected.album?.name || selected.name || "Music";
+  const artist = (album?.artists || selected.artists || []).map(a=>a.name).filter(Boolean).join(", ");
+  const subtitle = [artist, album?.version, album?.year].filter(Boolean).join(" · ");
+  const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+  const destination = selectedPlayer();
+  const playables = [];
+  const playButton = (media,label,cls="detail-play") => {
+    if (!media?.uri) return "";
+    const index = playables.push(media) - 1;
+    return '<button type="button" class="' + cls + '" data-detail-play="' + index + '">' +
+      escapeHtml(label) + '</button>';
+  };
+  const actions = data
+    ? '<div class="detail-actions">' +
+      (kind === "tracks" ? playButton(data.selected,"▶ Play song") : "") +
+      playButton(data.album,"▶ Play album","detail-play secondary") + '</div>'
+    : "";
+  let lastDisc = null;
+  const multiDisc = new Set(tracks.map(t=>t.disc_number || 1)).size > 1;
+  const list = tracks.map((track,i)=>{
+    const disc = track.disc_number || 1;
+    const header = multiDisc && disc !== lastDisc ? '<h4>Disc ' + disc + '</h4>' : "";
+    lastDisc = disc;
+    const index = playables.push(track) - 1;
+    const highlighted = track.uri === selected.uri && kind === "tracks";
+    const status = searchAvailabilityLabel(track);
+    return header + '<button type="button" class="detail-track' + (highlighted?" selected":"") +
+      '" data-detail-play="' + index + '" aria-label="Play ' + escapeHtml(track.name || "track") +
+      '"><span class="detail-number">' + (track.track_number || i+1) +
+      '</span><span class="detail-track-copy"><strong>' + escapeHtml(track.name || "Track") +
+      '</strong>' + (status ? '<small>' + escapeHtml(status) + '</small>' : '') +
+      '</span><span class="detail-duration">' + escapeHtml(detailDuration(track.duration)) +
+      '</span><span aria-hidden="true" class="detail-track-play">▶</span></button>';
+  }).join("");
+  const body = $("#searchDetailBody");
+  body.innerHTML = '<div class="detail-hero"><div class="detail-art">' +
+    (art ? '<img src="' + escapeHtml(art) + '" alt="">' : '♪') +
+    '</div><div class="detail-heading"><h2>' + escapeHtml(title) + '</h2><p>' +
+    escapeHtml(subtitle) + '</p>' +
+    (kind === "tracks" ? '<p class="detail-selected-song">Selected song: ' + escapeHtml(selected.name || "") + '</p>' : '') +
+    '<p>' + escapeHtml(searchSourceLabel(data?.album || selected)) + '</p></div></div>' +
+    '<p class="detail-destination">Play on ' + escapeHtml(destination ? playerName(destination) : "selected speaker") + '</p>' +
+    actions +
+    (error ? '<div class="empty">' + escapeHtml(error) + '<button type="button" id="retrySearchDetail">Retry</button></div>'
+      : !data ? '<div class="empty">Loading album and songs…</div>'
+      : (data.notice ? '<p class="detail-notice">' + escapeHtml(data.notice) + '</p>' : '') +
+        (tracks.length ? '<h3>Songs (' + tracks.length + ')</h3><div class="detail-tracks">' + list + '</div>' : '') +
+        (data.truncated ? '<p class="detail-notice">Showing up to 200 tracks.</p>' : ''));
+  body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>void openSearchDetail(item,kind));
+  body.querySelectorAll("[data-detail-play]").forEach(button=>button.addEventListener("click",async()=>{
+    if (state.searchDetail !== context || state.pendingUri || searchScopeKey() !== context.key) return;
+    const media = playables[Number(button.dataset.detailPlay)];
+    if (!media) return;
+    await playItem(media,button,accepted=>recordSearchPreference(context.profile,context.epoch,accepted));
+  }));
+}
+
+async function openSearchDetail(item, kind) {
+  if (!item?.uri || !["albums","tracks"].includes(kind) || state.view !== "search") return;
+  state.searchDetailController?.abort();
+  const controller = new AbortController();
+  const context = {item,kind,profile:state.searchProfile,epoch:state.searchPreferenceEpoch,
+    provider:state.provider,key:searchScopeKey(),data:null,error:null,
+    scrollTop:state.searchDetail?.scrollTop ?? $("#searchScroll").scrollTop};
+  state.searchDetail = context;
+  state.searchDetailController = controller;
+  closeSearchOptions();
+  $("#searchInput").blur?.();
+  $("#searchDetail").hidden = false;
+  $("#searchView").classList.add("detail-open");
+  $("#searchDetail").scrollTop = 0;
+  renderSearchDetail();
+  try {
+    const params = new URLSearchParams({uri:item.uri,profile:context.profile,
+      provider:context.provider,source:detailSourceHint(item)});
+    const data = await api("/api/search-detail?" + params, {signal:controller.signal});
+    if (state.searchDetail !== context || controller.signal.aborted ||
+        state.view !== "search" || searchScopeKey() !== context.key) return;
+    if (!data?.selected?.uri) throw new Error("Album details unavailable");
+    context.data = data;
+    renderSearchDetail();
+  } catch (error) {
+    if (state.searchDetail === context && !controller.signal.aborted) {
+      context.error = error.message;
+      renderSearchDetail();
+    }
+  } finally {
+    if (state.searchDetailController === controller) state.searchDetailController = null;
+  }
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
@@ -1250,7 +1409,8 @@ function showSearchResults() {
           openSearchArtist(findItem(button.dataset.uri, [items]))));
     } else {
       wirePlayable(section, [items.flatMap(item => [item, ...(item.search_sources || [])])],
-        item => recordSearchPreference(profile, epoch, item));
+        item => recordSearchPreference(profile, epoch, item),
+        ["albums","tracks"].includes(kind) ? item => openSearchDetail(item,kind) : null);
     }
   });
 }
@@ -1441,6 +1601,7 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
   cancelSearch();
   state.searchResults = retainedPreview;
   const query = $("#searchInput").value.trim();
+  syncClearSearch();
   if (!query || (previewOnly && (state.searchEngine !== "2" ||
       query.length < 3 || /^[a-z][a-z0-9+.-]*:/i.test(query)))) {
     $("#searchBody").innerHTML = "";
@@ -2114,6 +2275,10 @@ function startVoiceSearch() {
 function wire() {
   syncSearchType();
   syncSearchPreferences();
+  syncClearSearch();
+  $("#clearSearch").addEventListener("pointerdown", event=>event.preventDefault());
+  $("#clearSearch").addEventListener("click", clearSearchText);
+  $("#closeSearchDetail").addEventListener("click", closeSearchDetail);
   window.visualViewport?.addEventListener("resize", syncSearchViewport);
   window.visualViewport?.addEventListener("scroll", syncSearchViewport);
   window.addEventListener?.("resize", syncSearchViewport);
@@ -2208,17 +2373,7 @@ function wire() {
   });
   document.querySelectorAll(".favorite-provider").forEach((button)=>button.addEventListener("click",()=>{state.favoritesProvider=button.dataset.favoriteProvider;document.querySelectorAll(".favorite-provider").forEach((n)=>{n.classList.toggle("active",n===button);n.setAttribute("aria-pressed",String(n===button));});showFavorites();}));
   $("#searchInput").addEventListener("input", () => {
-    closeSearchOptions();
-    scrollSearchToTop();
-    cancelSearch();
-    state.searchResults = null;
-    $("#searchBody").innerHTML = "";
-    if (state.artistFilter && searchArtistKey($("#searchInput").value) !==
-        searchArtistKey(state.artistFilter)) {
-      state.artistFilter = null;
-      state.searchType = state.searchEngine === "legacy" ? "albums" : "all";
-      syncSearchType();
-    }
+    resetSearchText();
     scheduleSearchPreview();
   });
   $("#searchButton").addEventListener("click", submitSearch);

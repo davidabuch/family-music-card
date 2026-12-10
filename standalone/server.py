@@ -64,7 +64,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.83"
+APP_VERSION = "0.2.84"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1061,6 +1061,201 @@ def _normalize_search_item(item: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _detail_route(uri: str, profile: str, provider: str,
+                  hint: str = "") -> tuple[str, str, str]:
+    """Constrain detail reads to known catalog identities and the selected scope."""
+    instances = {i for values in FAVORITE_ACCOUNT_INSTANCES.values() for i in values}
+    domains = {"apple_music", "spotify"}
+    allowed = instances if profile == "all" else set(FAVORITE_ACCOUNT_INSTANCES.get(profile, ()))
+    if profile not in ("all", *FAVORITE_ACCOUNT_INSTANCES):
+        raise ValueError("Unknown search profile")
+    if provider not in ("all", "apple", "spotify"):
+        raise ValueError("Unknown search provider")
+    match = re.fullmatch(
+        r"([a-zA-Z0-9_-]+)://(album|track)/([a-zA-Z0-9._-]{1,160})", uri
+    ) if isinstance(uri, str) else None
+    if not match:
+        raise ValueError("Expected an exact album or track catalog URI")
+    source, kind, item_id = match.groups()
+    domain = source.split("--")[0]
+    if source == "library":
+        if profile != "all" or provider != "all" or not item_id.isdecimal():
+            raise ValueError("Shared library item outside selected search scope")
+        return source, kind, item_id
+    if domain not in domains or (provider != "all" and domain !=
+                                 {"apple": "apple_music", "spotify": "spotify"}[provider]):
+        raise ValueError("Item outside selected music service")
+    scoped = {i for i in allowed if i.split("--")[0] == domain}
+    if source != domain:
+        if source not in scoped:
+            raise ValueError("Item outside selected account")
+        return source, kind, item_id
+    if hint:
+        if hint not in scoped:
+            raise ValueError("Source outside selected account")
+        return hint, kind, item_id
+    if len(scoped) == 1:
+        return next(iter(scoped)), kind, item_id
+    # No domain-wide lookup when multiple accounts could be selected.
+    raise ValueError("Choose an explicit provider source to review this item")
+
+
+def _detail_mappings(item: dict[str, Any], source: str) -> list[dict[str, Any]]:
+    return [m for m in item.get("provider_mappings") or []
+            if isinstance(m, dict) and m.get("provider_instance") == source
+            and isinstance(m.get("item_id"), str)
+            and re.fullmatch(r"[a-zA-Z0-9._-]{1,160}", m["item_id"])]
+
+
+def _detail_uri(source: str, kind: str, item_id: str) -> str:
+    return f"{source}://{kind}/{item_id}"
+
+
+def _detail_item(raw: Any, source: str, kind: str,
+                 item_id: str = "") -> dict[str, Any] | None:
+    if not isinstance(raw, dict) or raw.get("media_type") != kind:
+        return None
+    uri = raw.get("uri", "")
+    if source == "library":
+        if item_id and uri != _detail_uri("library", kind, item_id):
+            return None
+        if not isinstance(uri, str) or not re.fullmatch(
+            r"(library|apple_music(?:--[a-zA-Z0-9_-]+)?|spotify(?:--[a-zA-Z0-9_-]+)?)"
+            r"://(album|track)/[a-zA-Z0-9._-]{1,160}", uri
+        ):
+            return None
+        normalized = _normalize_search_item(raw)
+        # Shared library playback retains MA's existing routing policy.
+    else:
+        mappings = _detail_mappings(raw, source)
+        if item_id:
+            mappings = [m for m in mappings if m["item_id"] == item_id]
+        ids = {m["item_id"] for m in mappings}
+        if len(ids) != 1:
+            return None
+        normalized = _normalize_search_item(raw)
+        normalized["uri"] = _detail_uri(source, kind, next(iter(ids)))
+        normalized["provider_instances"] = [source]
+        normalized["providers"] = [source.split("--")[0]]
+        normalized["search_availability"] = (
+            "reported_available" if any(m.get("available") is True for m in mappings)
+            else "reported_unavailable" if all(m.get("available") is False for m in mappings)
+            else "unknown"
+        )
+    for key in ("disc_number", "track_number", "year"):
+        value = raw.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            normalized[key] = value
+    return normalized
+
+
+def search_detail(uri: str, profile: str = "all", provider: str = "all",
+                  source_hint: str = "") -> dict[str, Any]:
+    """Read the selected item and its actual album, without sending queue commands."""
+    source, kind, item_id = _detail_route(uri, profile, provider, source_hint)
+    raw = client.command("music/item_by_uri", uri=_detail_uri(source, kind, item_id),
+                         allow_update_metadata=False)
+    selected = _detail_item(raw, source, kind, item_id)
+    if not selected:
+        raise MAError("Selected item could not be verified in this source")
+    result: dict[str, Any] = {"selected": selected, "album": None, "tracks": [],
+                              "notice": "", "truncated": False}
+    if kind == "album":
+        album = selected
+        album_id = item_id
+        album_source = source
+    else:
+        raw_album = raw.get("album")
+        if not isinstance(raw_album, dict):
+            result["notice"] = "No album is identified for this song."
+            return result
+        # Search summaries may contain name-based synthetic album URIs.
+        # Only full item metadata and exact same-source mappings may establish
+        # the album identity. Never perform a title search to guess an edition.
+        try:
+            if source == "library":
+                hints = {m.get("provider_instance") for m in
+                         raw_album.get("provider_mappings") or []
+                         if isinstance(m, dict) and m.get("provider_instance")}
+                album_source, _, album_id = _detail_route(
+                    raw_album.get("uri", ""), profile, provider,
+                    next(iter(hints)) if len(hints) == 1 else "",
+                )
+            else:
+                ids = {m["item_id"] for m in _detail_mappings(raw_album, source)}
+                # A compact parent may omit mappings; verify its exact ID by
+                # loading the album from the already verified track source.
+                if not ids:
+                    parent_uri = raw_album.get("uri", "")
+                    match = re.fullmatch(
+                        r"([a-zA-Z0-9_-]+)://album/([a-zA-Z0-9._-]{1,160})",
+                        parent_uri if isinstance(parent_uri, str) else "",
+                    )
+                    if match and match[1] in (source, source.split("--")[0]):
+                        ids.add(match[2])
+                if len(ids) != 1:
+                    raise ValueError("Album source is unverified")
+                album_source, album_id = source, next(iter(ids))
+            if raw_album.get("media_type") != "album":
+                raise ValueError("Parent is not an album")
+            album = _detail_item(raw_album, album_source, "album", album_id)
+            if not album:
+                # Library track album may be a compact ItemMapping; fetch full.
+                raw_album = client.command("music/item_by_uri",
+                                           uri=_detail_uri(album_source, "album", album_id),
+                                           allow_update_metadata=False)
+                album = _detail_item(raw_album, album_source, "album", album_id)
+            if not album:
+                raise ValueError("Album identity is unverified")
+        except (MAError, ValueError, TimeoutError, OSError):
+            result["notice"] = "The song is identified, but its exact album could not be verified."
+            return result
+    result["album"] = album
+    try:
+        raw_tracks = client.command("music/albums/album_tracks", item_id=album_id,
+                                    provider_instance_id_or_domain=album_source,
+                                    in_library_only=False)
+        if not isinstance(raw_tracks, list):
+            raise MAError("Unexpected track list")
+        tracks = []
+        seen = set()
+        omitted = False
+        for raw_track in raw_tracks[:200]:
+            track = _detail_item(raw_track, album_source, "track")
+            if not track:
+                omitted = True
+                continue
+            if album_source != "library":
+                parent = raw_track.get("album")
+                # The upstream album controller can merge library/provider
+                # editions. Reject tracks without proof of this album edition.
+                if not isinstance(parent, dict):
+                    omitted = True
+                    continue
+                parent_uri = parent.get("uri")
+                native_parent = parent_uri in (
+                    _detail_uri(album_source, "album", album_id),
+                    _detail_uri(album_source.split("--")[0], "album", album_id),
+                )
+                mapped_parent = any(m["item_id"] == album_id
+                                    for m in _detail_mappings(parent, album_source))
+                if not (native_parent or mapped_parent):
+                    omitted = True
+                    continue
+            if track["uri"] not in seen:
+                tracks.append(track)
+                seen.add(track["uri"])
+        result["tracks"] = tracks
+        result["truncated"] = len(raw_tracks) > 200
+        if omitted:
+            result["notice"] = "Some tracks could not be verified for this source or album edition."
+        elif not tracks:
+            result["notice"] = "No album tracks were returned."
+    except (MAError, ValueError, TimeoutError, OSError):
+        result["notice"] = "Album track list unavailable. Try again later."
+    return result
+
+
 def search_v2(query: str, provider: str = "all", limit: int = 40,
               profile: str = "all", *, library_preview: bool = False) -> dict[str, Any]:
     """Restore MA's library-suppressed catalog matches without widening account scope."""
@@ -1530,7 +1725,9 @@ class Handler(BaseHTTPRequestHandler):
         return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
 
     def do_GET(self) -> None:  # noqa: N802
-        is_search = urllib.parse.urlsplit(self.path).path in ("/api/search", "/api/search-stream")
+        is_search = urllib.parse.urlsplit(self.path).path in (
+            "/api/search", "/api/search-stream", "/api/search-detail"
+        )
         if is_search and not SEARCH_REQUEST_SLOTS.acquire(timeout=0.25):
             self._send_json({"error": "Search is busy; try again shortly"},
                             HTTPStatus.SERVICE_UNAVAILABLE)
@@ -1670,6 +1867,13 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 _require_allowed_destination(queue_id)
                 self._send_json(recents(queue_id))
+                return
+            if path == "/api/search-detail":
+                query = self._query()
+                self._send_json(search_detail(query.get("uri", [""])[0],
+                                              query.get("profile", ["all"])[0],
+                                              query.get("provider", ["all"])[0],
+                                              query.get("source", [""])[0]))
                 return
             if path == "/api/search-stream":
                 self._serve_search_stream()

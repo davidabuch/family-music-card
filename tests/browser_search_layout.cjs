@@ -46,6 +46,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         deviceScaleFactor:2,serviceWorkers:"block"});
       try {
         const page=await context.newPage();
+        const playRequests=[];
         await page.addInitScript(()=>{
           const viewport=new EventTarget();
           Object.assign(viewport,{height:window.innerHeight,offsetTop:0,scale:1});
@@ -57,7 +58,12 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/search-stream")return route.continue();
           let json={};
           if(url.pathname==="/api/info")json={frontend:"standalone",version:"test"};
-          if(url.pathname==="/api/state")json={players:[],queues:[]};
+          if(url.pathname==="/api/state")json={players:[{player_id:"fixture",name:"Test speaker",state:"idle",available:true}],queues:[]};
+          if(url.pathname==="/api/play"){playRequests.push(route.request().postDataJSON());json={accepted:true};}
+          if(url.pathname==="/api/search-detail"){
+            const selected=tracks.find(t=>t.uri===url.searchParams.get("uri")) || fullAlbums.find(a=>a.uri===url.searchParams.get("uri"));
+            json={selected,album:selected.media_type==="album"?selected:album,tracks,notice:"",truncated:false};
+          }
           if(url.pathname==="/api/search")json={
             artists:[artist],albums:[album],tracks,playlists:[],radio:[],
             top_result:{kind:"artists",item:artist},
@@ -104,6 +110,31 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         },height);
         await page.locator('[data-search-all="albums"]').click();
         assert.equal(await page.locator('[data-search-kind="albums"] .playable').count(),40);
+        await page.locator('[data-search-kind="albums"] .playable').first().click();
+        await page.locator("#searchDetail .detail-track").first().waitFor();
+        assert.equal(playRequests.length,0,"browsing an album must not play");
+        assert.equal(await page.locator("#searchDetail .detail-track").count(),8);
+        await page.locator("#closeSearchDetail").click();
+        assert.equal(await page.locator("#searchInput").inputValue(),"Eag");
+        assert.equal(await page.locator('[data-search-kind="albums"] .playable').count(),40);
+        await page.locator("#searchOptions > summary").click();
+        await page.locator('[data-type="songs"]').click();
+        await page.locator("#searchOptions > summary").click();
+        await page.locator('[data-search-kind="tracks"] .playable').first().click();
+        await page.locator("#searchDetail .detail-selected-song").waitFor();
+        await page.locator("#searchDetail .detail-track.selected").waitFor();
+        assert.equal(playRequests.length,0,"browsing a song must not play");
+        await page.locator("#searchDetail .detail-play").filter({hasText:"Play song"}).click();
+        await page.waitForFunction(()=>document.querySelector("#nowView").classList.contains("active"));
+        assert.deepEqual(playRequests,[{queue_id:"fixture",media:tracks[0].uri}]);
+        await page.locator("#openSearch").click();
+        await page.locator("#clearSearch").click();
+        assert.equal(await page.locator("#searchInput").inputValue(),"");
+        assert.equal(await page.locator("#clearSearch").isVisible(),false);
+        assert.equal(await page.locator("#searchBody .playable").count(),0);
+        assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),true);
+        await page.locator("#searchInput").fill("Ea");
+
         await page.locator("#searchOptions > summary").click();
         await page.locator('[data-search-profile="david"]').click();
         await page.locator('[data-provider="spotify"]').click();

@@ -223,3 +223,20 @@ Live progressive endpoint returned both remote sources and correct final artist.
 Cause: explicit-only catalog expansion, plus overview cap of six per category.
 Implemented automatic debounced expansion and See all category access. No new
 provider/account configuration. CI, deployment and actual phone validation pending.
+
+## 0.2.83 release
+PR #134 merged 56ef4c6fef1b9c2a94f131ec4eb719d7e846c88a; exact tree
+98ca4e8ad57e34628e5dd4e1192e2633e917be84; CI 48572338088 green. App updated
+idle, 19 players; Beatles library 2 albums (9ms), full 40 album cards and
+39 tracks (89ms warm). Actual auto expansion on iPhone not independently observed.
+
+## 0.2.84 candidate
+User requests clear-text X and browse album/song before playing. Live MA
+Apple search summary for Here Comes the Sun 1441164589 contains name-based
+album URI; full item returns actual Abbey Road Remastered 1441164426.
+Spotify full item 6dGnYIeXmHdcikdzNNDMm2 returns album 0ETFjACtuP2ADo6LFhL6HN.
+Live album_tracks probe returned 17 Abbey Road 2019 Mix tracks and 27 shared
+Beatles 1 library tracks (some flagged unavailable). New read-only detail
+endpoint verifies selected account and album identity before offering play;
+no title guess or queue mutation. Added scoped unit and WebKit regression
+coverage. CI, deployment and actual iPhone confirmation pending.

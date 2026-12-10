@@ -1,3 +1,13 @@
+## 0.2.84 — Search clear and review before playback
+
+- Clear the search field and results in one tap; cancel obsolete requests,
+  restore keyboard focus, preserve family profile and music service.
+- Open an album detail page from an album or song search result, with artwork,
+  edition, selected song, ordered track list and explicit playback controls.
+- Resolve the actual parent album from full song metadata, not title searches.
+  Preserve exact provider/account scope, label unverifiable or unavailable tracks,
+  and keep the previous search when returning. Favorites and Now Playing unchanged.
+
 ## 0.2.83 — Automatic catalog expansion and category navigation
 
 - Typing previews local matches after 350 ms, then automatically expands the

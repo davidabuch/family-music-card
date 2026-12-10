@@ -216,7 +216,7 @@ function stateUI() {
       if (!nodes.has(selector)) nodes.set(selector, {textContent:'', value:0, dataset:{},
         listeners:{},addEventListener(type,handler){this.listeners[type]=handler},
         classList:{add(){},remove(){},toggle(){}},setAttribute(){},removeAttribute(){},
-        getAttribute(){return ''},querySelectorAll(){return []}});
+        getAttribute(){return ''},querySelector(){return null},querySelectorAll(){return []}});
       return nodes.get(selector);
     };
     renderPlayerSelect=()=>{}; updateDestinationActivity=()=>{}; refreshNativeModes=async()=>{};
@@ -798,4 +798,51 @@ test('automatic retry is limited to admission refusals and never upstream errors
   run('state.attempts=0;state.load=async()=>{state.attempts++;throw new Error("provider failure")}');
   await assert.rejects(run('retryCatalogAdmission(state.load,state.signal,true)'),/provider failure/);
   assert.equal(run('state.attempts'),1);
+});
+
+
+test('clear search cancels text retrieval and resets type while retaining family and service', () => {
+  const {run} = stateUI();
+  run(`state.searchProfile="david";state.provider="spotify";state.searchType="albums";
+    state.artistFilter="Eagles";$("#searchInput").value="Eagles";
+    state.searchResults={albums:[{name:"Hotel California"}]};
+    state.searchController=new AbortController();const oldSearch=state.searchController;
+    $("#searchInput").focus=()=>{state.focused=true};
+    clearSearchText();`);
+  assert.equal(run('$("#searchInput").value'),"");
+  assert.equal(run('$("#clearSearch").hidden'),true);
+  assert.equal(run('$("#searchBody").innerHTML'),"");
+  assert.equal(run('oldSearch.signal.aborted'),true);
+  assert.equal(run('state.searchResults'),null);
+  assert.equal(run('state.searchType'),"all");
+  assert.equal(run('state.searchProfile'),"david");
+  assert.equal(run('state.provider'),"spotify");
+  assert.equal(run('state.focused'),true);
+});
+
+test('closing a review cancels its request and rejects a late detail response', async () => {
+  const {run} = stateUI();
+  run(`state.view="search";$("#searchInput").value="Eagles";
+    state.searchResults={albums:[{name:"Hotel California"}]};
+    renderSearchDetail=()=>{state.detailRenders=(state.detailRenders||0)+1};
+    globalThis.URLSearchParams=class {constructor(values){state.detailParams=values}toString(){return "fixture"}};
+    api=(path,opts)=>{state.detailPath=path;state.detailSignal=opts.signal;
+      return new Promise(resolve=>state.finishDetail=resolve)};
+    state.playCalls=0;playItem=()=>state.playCalls++;
+    const opening=openSearchDetail({uri:"library://album/1",name:"Hotel California"},"albums");`);
+  assert.equal(run('state.detailPath'),"/api/search-detail?fixture");
+  assert.equal(run('state.playCalls'),0);
+  run('closeSearchDetail();state.finishDetail({selected:{uri:"library://album/1"}})');
+  await run('opening');
+  assert.equal(run('state.detailSignal.aborted'),true);
+  assert.equal(run('state.searchDetail'),null);
+  assert.equal(run('state.detailRenders'),1);
+  assert.equal(run('state.searchResults.albums.length'),1);
+  assert.equal(run('$("#searchInput").value'),"Eagles");
+});
+
+test('source hint refuses ambiguous domain mappings', () => {
+  const {run} = standalone();
+  assert.equal(run('detailSourceHint({uri:"apple_music://album/1",provider_instances:["apple_music--qpuX24cG"]})'),"apple_music--qpuX24cG");
+  assert.equal(run('detailSourceHint({uri:"apple_music://album/1",provider_instances:["apple_music--qpuX24cG","apple_music--ydAVUe7w"]})'),"");
 });
