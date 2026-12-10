@@ -429,3 +429,74 @@ def test_preview_cache_does_not_supply_full_catalog(monkeypatch):
     assert full["search_meta"]["stage"] == "full"
     assert calls == [["library"], ["library", "apple_music", "spotify"]]
     assert server.cached_library_preview("Eagles")["search_meta"]["cache"] == "hit"
+
+
+def test_corroborated_artist_typo_outranks_unrelated_exact_playlist():
+    raw = {"artists": [media("artist/beatles", "The Beatles"),
+                       media("artist/beat", "Beats")],
+           "tracks": [media("track/1", "Hey Jude", "The Beatles"),
+                      media("track/2", "Come Together", "The Beatles")],
+           "playlists": [media("playlist/1", "BeatLs")]}
+    for query in ("Beatls", "Beatels"):
+        result = rank(query, raw, 40)
+        assert result["top_result"]["item"]["uri"] == "artist/beatles"
+        assert result["suggested_query"] == "The Beatles"
+        assert result["playlists"][0]["uri"] == "playlist/1"
+
+
+def test_artist_correction_uses_candidate_evidence_without_extra_search():
+    calls = []
+    def retrieve(query):
+        calls.append(query)
+        return {"artists": [media("artist/mad", "Fleetwood Mad"),
+                            media("artist/mac", "Fleetwood Mac")],
+                "tracks": [media("track/1", "Dreams", "Fleetwood Mac"),
+                           media("track/2", "The Chain", "Fleetwood Mac")]}
+    result = enhanced_search("Fleetwood Mak", retrieve, 40, ())
+    assert result["top_result"]["item"]["uri"] == "artist/mac"
+    assert result["suggested_query"] == "Fleetwood Mac"
+    assert calls == ["Fleetwood Mak"]
+
+
+def test_combined_artist_title_typo_and_reordered_words():
+    raw = {"tracks": [media("track/1", "Hotel California", "Eagles"),
+                      media("track/2", "Hotel California", "Other")]}
+    for query in ("Hotel Californa Eagles", "Eagles Califronia Hotel"):
+        result = rank(query, raw, 40)
+        assert result["top_result"]["item"]["uri"] == "track/1"
+        assert result["suggested_query"] == "Eagles Hotel California"
+
+
+def test_ambiguous_or_unsupported_artist_correction_is_not_promoted():
+    raw = {"artists": [media("artist/1", "Fleetwood Mac"),
+                       media("artist/2", "Fleetwood Mad")],
+           "tracks": [media("track/1", "Dreams", "Fleetwood Mac"),
+                      media("track/2", "The Chain", "Fleetwood Mac"),
+                      media("track/3", "Song One", "Fleetwood Mad"),
+                      media("track/4", "Song Two", "Fleetwood Mad")]}
+    assert "suggested_query" not in rank("Fleetwood Mak", raw, 40)
+    assert "suggested_query" not in rank("Fleetwood Mak", {"artists": raw["artists"]}, 40)
+
+
+def test_exact_artist_and_exact_track_precede_fuzzy_alternatives():
+    raw = {"artists": [media("artist/1", "Beatls"), media("artist/2", "The Beatles")],
+           "tracks": [media("track/1", "Hey Jude", "The Beatles"),
+                      media("track/2", "Come Together", "The Beatles")]}
+    assert rank("Beatls", raw, 40)["top_result"]["item"]["uri"] == "artist/1"
+    raw["artists"].pop(0)
+    raw["tracks"].append(media("track/exact", "Beatls", "Another Artist"))
+    result = rank("Beatls", raw, 40)
+    assert result["top_result"]["item"]["uri"] == "track/exact"
+    assert "suggested_query" not in result
+
+
+def test_short_and_multi_error_queries_do_not_trigger_correction():
+    raw = {"artists": [media("artist/1", "Adele")],
+           "tracks": [media("track/1", "Hello", "Adele"),
+                      media("track/2", "Easy On Me", "Adele")]}
+    for query in ("Adel", "Adlee", "Adxxx"):
+        result = rank(query, raw, 40)
+        if query != "Adlee":
+            assert "suggested_query" not in result
+        else:
+            assert result["suggested_query"] == "Adele"

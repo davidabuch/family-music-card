@@ -6,7 +6,7 @@ import re
 import threading
 import time
 import unicodedata
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from concurrent.futures import Future
 from difflib import SequenceMatcher
@@ -182,7 +182,84 @@ def _artist_support(artist: dict[str, Any], results: dict[str, Any]) -> tuple[in
     return len(direct), len(names)
 
 
-def rank(query: str, results: dict[str, Any], limit: int) -> dict[str, Any]:
+def _one_edit(left: str, right: str) -> bool:
+    """One insertion, deletion, substitution or adjacent transposition."""
+    if left == right or abs(len(left) - len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        diffs = [i for i, (a, b) in enumerate(zip(left, right, strict=True)) if a != b]
+        return len(diffs) == 1 or (
+            len(diffs) == 2 and diffs[1] == diffs[0] + 1
+            and left[diffs[0]] == right[diffs[1]]
+            and left[diffs[1]] == right[diffs[0]]
+        )
+    if len(left) > len(right):
+        left, right = right, left
+    i = next((i for i, ch in enumerate(left) if ch != right[i]), len(left))
+    return left[i:] == right[i + 1:]
+
+
+def _one_token_edit(query: str, target: str) -> bool:
+    """Correct one token only; all other words must agree, including repeats."""
+    if len(query) < 5 or len(query.split()) != len(target.split()):
+        return False
+    a, b = Counter(query.split()), Counter(target.split())
+    removed = list((a - b).elements())
+    added = list((b - a).elements())
+    return (len(removed) == len(added) == 1
+            and min(len(removed[0]), len(added[0])) >= 3
+            and _one_edit(removed[0], added[0]))
+
+
+def _correction(query: str, unique: dict[str, Any],
+                support: dict[str, tuple[int, int]],
+                top: dict[str, Any] | None) -> tuple[str, str] | None:
+    """Suggest only candidate-backed corrections, never invent provider queries."""
+    if top and top["kind"] != "playlists":
+        return None
+    # Combined artist + title candidates require both actual fields and a
+    # one-edit match of the entire token multiset. Distinct versions are not
+    # treated as distinct spelling choices.
+    combined: dict[str, str] = {}
+    if not top:
+        for kind in ("tracks", "albums"):
+            for item in unique[kind]:
+                title = item.get("name")
+                if not isinstance(title, str) or not title.strip():
+                    continue
+                for credit in item.get("artists", []):
+                    if not isinstance(credit, dict) or not credit.get("name"):
+                        continue
+                    artist = str(credit["name"])
+                    display = f"{artist} {title}"
+                    key = " ".join(sorted((canonical(artist) + " " + canonical(title)).split()))
+                    if _one_token_edit(query, key):
+                        combined.setdefault(key, display)
+        if len(combined) == 1:
+            return next(iter(combined.values())), "artist_title"
+        if combined:
+            return None
+    # Namesakes and duplicate providers must not count as separate spelling
+    # candidates. Corroborate an artist using distinct credited songs/albums.
+    artists: dict[str, tuple[tuple[int, int], str]] = {}
+    for artist in unique["artists"]:
+        key = canonical(artist.get("name"))
+        if not _one_token_edit(query, key):
+            continue
+        direct, named = support[artist["uri"]]
+        if named < 2:
+            continue
+        score = (named, direct)
+        if key not in artists or score > artists[key][0]:
+            artists[key] = (score, str(artist["name"]))
+    choices = sorted(artists.values(), key=lambda value: value[0], reverse=True)
+    if choices and (len(choices) == 1 or choices[0][0][0] >= choices[1][0][0] + 2):
+        return choices[0][1], "artist"
+    return None
+
+
+def rank(query: str, results: dict[str, Any], limit: int,
+         *, allow_correction: bool = True) -> dict[str, Any]:
     key = canonical(query)
     unique = {kind: _unique(results.get(kind, [])) for kind in KINDS}
     # An exact name alone is insufficient: different artists can share it.
@@ -213,7 +290,19 @@ def rank(query: str, results: dict[str, Any], limit: int) -> dict[str, Any]:
             if score > best:
                 top = {"kind": kind, "item": item}
                 best = score
-    return {**ordered, "top_result": top}
+    result = {**ordered, "top_result": top}
+    if allow_correction and (suggestion := _correction(key, unique, support, top)):
+        corrected, reason = suggestion
+        reranked = rank(corrected, results, limit, allow_correction=False)
+        corrected_top = reranked["top_result"]
+        if corrected_top and corrected_top["kind"] in ("artists", "tracks", "albums"):
+            # Preserve the original typed query and existing candidate identities;
+            # the user can explicitly submit the proposed spelling for more results.
+            result = reranked
+            result["playlists"] = ordered["playlists"]
+            result["suggested_query"] = corrected
+            result["correction_reason"] = reason
+    return result
 
 
 def variant(query: str) -> str | None:
