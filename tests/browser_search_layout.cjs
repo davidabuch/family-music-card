@@ -75,6 +75,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
             const q=url.searchParams.get("q"),mode=url.searchParams.get("mode");
             const id=url.searchParams.get("source"),category=url.searchParams.get("category");
             const combine=url.searchParams.get("combine")==="1";
+            const catalogRequested=url.searchParams.get("catalog")==="1";
             const profile=url.searchParams.get("profile"),provider=url.searchParams.get("provider");
             const sources=[
               {id:"spotify--fixture",label:"Spotify · David",kind:"categories"},
@@ -90,7 +91,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
                 value:facets[i].value,origin,match,phrase})),
               missing:facets.filter((f,i)=>!matches.some(m=>m[0]===i)).map(({kind,value})=>({kind,value}))
             });
-            const categories=source?.kind==="categories"?[
+            const categories=!catalogRequested&&source?.kind==="categories"?[
               {id:"jazz",name:"Dinner Jazz",matched_terms:["dinner","jazz"],
                 context_evidence:evidence([[0,"title","exact","jazz"],[2,"title","exact","dinner"]])},
               {id:"chill",name:"Chill",matched_terms:[],context_evidence:evidence([[1,"title","alias","chill"]])},
@@ -101,17 +102,23 @@ test("WebKit search results remain visible and scrollable above reduced viewport
               {id:"jazz",name:"Dinner Jazz",status:"returned",count:2},
               {id:"chill",name:"Chill",status:"request_failed",count:0}
             ],unique_count:2,returned_count:2}:null;
-            const items=(selected||combined)?[{uri:id+"://playlist/1",name:"Mellow Jazz Dinner",media_type:"playlist",matched_terms:["jazz","dinner"],
+            const catalog=catalogRequested?{sections:[{query:q,status:"returned",count:1},
+              {query:"dinner jazz",status:"empty_or_unconfirmed",count:0}],unique_count:1,returned_count:1,
+              account_catalog_may_be_incomplete:true}:null;
+            const items=catalog?[{uri:id+"://playlist/catalog.1",name:"Calm Jazz Dinner",media_type:"playlist",
+              catalog_queries:[q],matched_terms:["jazz","dinner"],
+              context_evidence:evidence([[0,"title","exact","jazz"],[1,"title","alias","calm"],[2,"title","exact","dinner"]])}]:(selected||combined)?[{uri:id+"://playlist/1",name:"Mellow Jazz Dinner",media_type:"playlist",matched_terms:["jazz","dinner"],
                 context_evidence:evidence([[0,"title","exact","jazz"],[1,"title","alias","mellow"],[2,"title","exact","dinner"]])},
               {uri:id+"://playlist/2",name:"Other Music",media_type:"playlist",matched_terms:[],
                 context_evidence:evidence([[0,"category","exact","jazz"],[2,"category","exact","dinner"]])}]:
               source?.kind==="stations"?[{uri:id+"://playlist/ra.1",name:"Personal station",media_type:"playlist",matched_terms:[],
                 context_evidence:evidence([])}]:[];
             if(combined)items.forEach(item=>item.curated_categories=[{id:"jazz",name:"Dinner Jazz"}]);
-            curatedRequests.push({q,mode,id,category,profile,provider,combine});
+            curatedRequests.push({q,mode,id,category,profile,provider,combine,catalogRequested});
             json={scope:"provider_curated",query:q,mode,sources,source,categories,selected,items,
               semantic:{state:"structured",facets},combined,combine_requested:combine,limited:!!combined,
-              status:!source?"choose_source":combined?"limited":source.kind==="categories"&&!selected?"choose_category":"returned"};
+              catalog,catalog_requested:catalogRequested,
+              status:!source?"choose_source":catalog?"returned":combined?"limited":source.kind==="categories"&&!selected?"choose_category":"returned"};
           }
           if(url.pathname==="/api/search-genre"){
             const q=url.searchParams.get("q"), kind=url.searchParams.get("kind");
@@ -415,6 +422,17 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().waitFor();
         assert.equal(await page.locator("#playCurated").count(),0);
         await page.locator("#searchBody .search-edition").filter({hasText:"Found in: Dinner Jazz"}).first().waitFor();
+        await page.locator("#widerCatalog").click();
+        await page.locator(".catalog-discovery").filter({hasText:"1 unique playlists"}).waitFor();
+        assert.equal(curatedRequests.at(-1).catalogRequested,true);
+        assert.equal(curatedRequests.at(-1).id,"spotify--fixture");
+        assert.equal(curatedRequests.at(-1).combine,false);
+        await page.locator("#searchBody .search-edition").filter({hasText:"Catalog query: relaxing jazz for dinner"}).waitFor();
+        assert.equal(await page.locator("#playCurated").count(),0);
+        const beforeBack=curatedRequests.length;
+        await page.locator("#backCurated").click();
+        await page.locator(".combined-discovery").waitFor();
+        assert.equal(curatedRequests.length,beforeBack);
         await page.locator("#searchBody .combined-category-options > summary").click();
         await page.locator("[data-curated-category]").filter({hasText:"Dinner Jazz"}).click();
         await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().waitFor();
@@ -440,6 +458,16 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator("#playCurated").waitFor();
         assert.equal(await page.locator("#playCurated").textContent(),"Play station");
         assert.equal(playRequests.length,playCount);
+        await page.locator("#widerCatalog").click();
+        await page.locator(".catalog-discovery").waitFor();
+        assert.equal(curatedRequests.at(-1).id,"apple_music--fixture");
+        assert.equal(curatedRequests.at(-1).catalogRequested,true);
+        await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().click();
+        await page.locator("#playCurated").waitFor();
+        assert.equal(await page.locator("#playCurated").textContent(),"Play playlist");
+        assert.equal(playRequests.length,playCount);
+        await page.locator("#backCurated").click();
+        await page.locator("#searchBody .detail-notice").filter({hasText:"not a general mood catalog"}).waitFor();
         assert.equal(catalogRequests.length,0);
         await page.locator("#literalSearch").click();
         await page.locator(".curated-intent").waitFor({state:"detached"});
