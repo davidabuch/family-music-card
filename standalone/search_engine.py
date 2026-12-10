@@ -483,7 +483,8 @@ def rank(query: str, results: dict[str, Any], limit: int,
     artist_intent = bool(artist and match_score(key, artist.get("name")) >= 98)
     literal_artists = [i for i in candidates if _exact_score(key, i.get("name")) >= 98]
     collision = None
-    if not intended_kind and artist_intent and artist is not None and support[artist["uri"]][1] <= 1:
+    if (not intended_kind and artist_intent and artist is not None
+            and support[artist["uri"]][1] <= 1):
         collision = _corroborated_title(key, unique)
         if collision:
             artist_intent = False
