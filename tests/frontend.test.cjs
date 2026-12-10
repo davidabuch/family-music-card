@@ -696,3 +696,39 @@ test('search focus collapses filters and explicit submit dismisses keyboard', as
   run(`state.searchProfile="david";state.provider="spotify";state.searchType="songs";syncSearchScope()`);
   assert.equal(run('$("#searchScope").textContent'),"David · Spotify · Songs");
 });
+
+
+test('progressive stream eligibility is restricted to shared ordinary full searches', () => {
+  const {run} = standalone();
+  run('window.ReadableStream=function(){};window.TextDecoder=function(){}');
+  assert.equal(run('progressiveCatalogEligible("Eagles",false)'),true);
+  assert.equal(run('progressiveCatalogEligible("Eagles",true)'),false);
+  assert.equal(run('progressiveCatalogEligible("https://open.spotify.com/track/1",false)'),false);
+  run('state.searchProfile="david"');
+  assert.equal(run('progressiveCatalogEligible("Eagles",false)'),false);
+  run('state.searchProfile="all";state.provider="spotify"');
+  assert.equal(run('progressiveCatalogEligible("Eagles",false)'),false);
+  run('state.provider="all";state.singleResponseCatalog=true');
+  assert.equal(run('progressiveCatalogEligible("Eagles",false)'),false);
+});
+
+test('progressive interrupted stream preserves received snapshot, not stale query', async () => {
+  const {run} = standalone();
+  run(`window.ReadableStream=function(){};window.TextDecoder=function(){};
+    $("#searchInput").value="Eagles";
+    state.rendered=[];showSearchResults=()=>state.rendered.push(state.searchResults);
+    readCatalogStream=async(path,options,onSnapshot)=>{
+      onSnapshot({artists:[{name:"Eagles"}],search_meta:{stage:"stream",source_states:{library:"results_returned"}}});
+      throw new Error("connection interrupted");
+    };
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.rendered.at(-1).artists[0].name'),"Eagles");
+  assert.equal(run('state.rendered.at(-1).search_meta.stream_interrupted'),true);
+  run(`readCatalogStream=async(path,options,onSnapshot)=>{
+      cancelSearch();onSnapshot({artists:[{name:"Stale"}],search_meta:{stage:"stream"}});
+      return {artists:[{name:"Stale"}],search_meta:{stage:"full"}};
+    };state.rendered=[];`);
+  await run('runSearch()');
+  assert.equal(run('state.rendered.length'),0);
+});

@@ -1207,6 +1207,8 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
     parts: dict[str, dict[str, Any]] = {}
     states = dict.fromkeys(PROGRESSIVE_SOURCES, "pending")
     timings: dict[str, int] = {}
+    fallback_calls = 0
+    fallback_ms = 0
 
     def retrieve(source: str) -> tuple[dict[str, Any] | None, int]:
         begin = time.monotonic()
@@ -1226,6 +1228,7 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
             "source_states": dict(states), "source_ms": dict(timings),
             "elapsed_ms": round((time.monotonic() - started) * 1000),
             "catalog_completeness_unverified": True,
+            "fallback_calls": fallback_calls, "fallback_ms": fallback_ms,
         }
         return data
 
@@ -1250,15 +1253,21 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
             receive(futures[future], future.result())
 
     combined = _merge_progressive_parts(parts)
-    if "request_failed" in states.values() or "empty_or_unconfirmed" in states.values():
+    if "request_failed" in states.values():
         return snapshot(rank(query, combined, limit), final=True)
 
     # Preserve the existing bounded alternative-query behavior, without
     # repeating the original aggregate query. Never retry a failed service.
     def fallback(term: str) -> dict[str, Any]:
+        nonlocal fallback_calls, fallback_ms
         if term == query:
             return combined
-        return _shared_search_candidates(term, list(PROGRESSIVE_SOURCES), limit)
+        fallback_calls += 1
+        begin = time.monotonic()
+        try:
+            return _shared_search_candidates(term, list(PROGRESSIVE_SOURCES), limit)
+        finally:
+            fallback_ms = round((time.monotonic() - begin) * 1000)
 
     final = enhanced_search(query, fallback, limit, (MAError, TimeoutError, OSError))
     return snapshot(final, final=True)

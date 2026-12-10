@@ -18,7 +18,15 @@ const tracks = Array.from({length:8}, (_,i)=>({
 const album = {uri:"library://album/1",name:"Hotel California",media_type:"album",artists:[artist]};
 
 test("WebKit search results remain visible and scrollable above reduced viewport", async () => {
+  let finishStream = null;
   const server = http.createServer((req,res)=>{
+    if (req.url.startsWith("/api/search-stream?")) {
+      res.writeHead(200, {"Content-Type":"application/x-ndjson", "Cache-Control":"no-store"});
+      const initial={artists:[artist],albums:[],tracks:[],playlists:[],radio:[],top_result:{kind:"artists",item:artist},search_meta:{stage:"stream",source_states:{library:"results_returned",apple_music:"pending",spotify:"pending"}}};
+      res.write(JSON.stringify({event:"snapshot",data:initial})+"\n");
+      finishStream=()=>res.end(JSON.stringify({event:"complete",data:{...initial,tracks,search_meta:{stage:"full",source_states:{library:"results_returned",apple_music:"results_returned",spotify:"results_returned"}}}})+"\n");
+      return;
+    }
     const file = path.resolve(web, "." + new URL(req.url,"http://localhost").pathname);
     const target = file === web ? path.join(web,"index.html") : file;
     if (!target.startsWith(web+path.sep) || !fs.existsSync(target) ||
@@ -43,6 +51,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         });
         await page.route("**/api/**",async route=>{
           const url=new URL(route.request().url());
+          if(url.pathname==="/api/search-stream")return route.continue();
           let json={};
           if(url.pathname==="/api/info")json={frontend:"standalone",version:"test"};
           if(url.pathname==="/api/state")json={players:[],queues:[]};
@@ -79,6 +88,10 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.ok(scroll.overflow && scroll.top>0,"results must scroll independently");
         await page.locator("#searchInput").press("Enter");
         await page.waitForFunction(()=>document.activeElement?.id!=="searchInput");
+        await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Updating results"}).waitFor();
+        assert.ok(finishStream,"origin must have sent an incomplete snapshot");
+        finishStream();finishStream=null;
+        await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Catalog results"}).waitFor();
         await page.evaluate(h=>{
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));
@@ -93,7 +106,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(await page.locator("#personalizeSearch").isVisible(),true);
         await page.locator("#searchView .search-back").click();
         assert.equal(await page.locator("html").evaluate(el=>el.classList.contains("search-view-active")),false);
-      } finally {await context.close();}
+      } finally {if(finishStream){finishStream();finishStream=null;}await context.close();}
     }
   } finally {
     if(browser)await browser.close();
