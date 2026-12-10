@@ -883,3 +883,107 @@ def test_combined_curated_caps_after_unique_evidence_ranking(monkeypatch):
     assert result["status"] == "limited"
     assert result["items"][0]["name"] == "Relaxing Jazz Dinner"
     assert len({x["uri"] for x in result["items"]}) == 100
+
+def test_wider_catalog_original_first_exact_scope_and_title_only_evidence(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if args["search_query"] == "relaxing jazz for dinner":
+            return {"playlists": [
+                item("playlist", "pl.one", APPLE, name="Jazz Dinner"),
+                item("playlist", "pl.foreign", ALEXIS, name="Relaxing Jazz Dinner"),
+                item("playlist", "ra.station", APPLE, name="Relaxing Jazz Dinner"),
+                item("playlist", "pl.saved", APPLE, uri="library://playlist/4"),
+                item("playlist", "pl.baduri", APPLE, uri=f"{ALEXIS}://playlist/pl.baduri"),
+            ]}
+        return {"playlists": [
+            item("playlist", "pl.one", APPLE, name="Changed title"),
+            item("playlist", "pl.two", APPLE, name="Mellow Jazz Dinner"),
+            item("playlist", "pl.three", APPLE, name="Jazz Dinner"),
+            item("playlist", "pl.other", APPLE, name="Unrelated"),
+        ]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_curated("relaxing jazz for dinner", "david", "apple",
+                                 source=APPLE, catalog=True)
+    assert calls == [
+        ("music/search", {"search_query": q, "media_types": ["playlist"],
+                          "limit": 20, "providers": [APPLE]})
+        for q in ("relaxing jazz for dinner", "dinner jazz")
+    ]
+    assert data["status"] == "limited"
+    assert data["catalog"]["account_catalog_may_be_incomplete"] is True
+    assert data["catalog"]["unique_count"] == 4
+    assert data["combined"] is None and not data["categories"]
+    assert [x["name"] for x in data["items"]] == [
+        "Mellow Jazz Dinner", "Jazz Dinner", "Jazz Dinner", "Unrelated",
+    ]
+    first = data["items"][0]
+    assert first["context_evidence"]["missing"] == []
+    assert data["items"][1]["catalog_queries"] == [
+        "relaxing jazz for dinner", "dinner jazz",
+    ]
+    assert data["items"][1]["context_evidence"]["missing"] == [
+        {"kind": "mood", "value": "relaxing"}
+    ]
+    assert not data["items"][-1]["context_evidence"]["matched"]
+
+
+def test_wider_catalog_refuses_cross_account_and_unsupported_query(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No provider call authorized"))
+    for kwargs in ({}, {"source": ALEXIS}, {"source": APPLE, "combine": True},
+                   {"source": APPLE, "category": "jazz"},
+                   {"source": APPLE, "mode": "stations"}):
+        with pytest.raises(ValueError):
+            server.search_curated("jazz", "david", catalog=True, **kwargs)
+    result = server.search_curated("no jazz", "david", source=APPLE, catalog=True)
+    assert result["status"] == "scope_unsupported" and result["catalog"] is None
+    result = server.search_curated("jazz from 1970s", "david", source=APPLE, catalog=True)
+    assert result["status"] == "scope_unsupported" and not result["items"]
+
+
+def test_wider_catalog_skips_alternate_after_sufficient_evidence(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append(args["search_query"])
+        return {"playlists": [item("playlist", f"pl.{i}", APPLE,
+                                    name="Relaxing Jazz Dinner") for i in range(3)]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_curated("relaxing jazz for dinner", "david",
+                                 source=APPLE, catalog=True)
+    assert calls == ["relaxing jazz for dinner"]
+    assert data["catalog"]["sections"][1]["status"] == "skipped_sufficient"
+
+
+def test_wider_catalog_preserves_partial_and_unconfirmed_results(monkeypatch):
+    def command(name, **args):
+        if args["search_query"] == "relaxing jazz for dinner":
+            return {"playlists": [item("playlist", "pl.one", APPLE, name="Jazz")]}
+        raise server.MAError("temporary")
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_curated("relaxing jazz for dinner", "david",
+                                 source=APPLE, catalog=True)
+    assert data["status"] == "limited" and len(data["items"]) == 1
+    assert data["catalog"]["sections"][1]["status"] == "request_failed"
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: {"playlists": []})
+    data = server.search_curated("relaxing jazz for dinner", "david",
+                                 source=APPLE, catalog=True)
+    assert data["status"] == "empty_or_unconfirmed"
+    assert data["catalog"]["account_catalog_may_be_incomplete"] is True
+
+
+def test_wider_catalog_deadline_stops_new_reads(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("Expired admission budget"))
+    result = {"semantic": server.interpret_context("relaxing jazz for dinner"),
+              "limited": False, "items": []}
+    server._search_curated_catalog(result, APPLE, "relaxing jazz for dinner", 0)
+    assert result["status"] == "limited"
+    assert [s["status"] for s in result["catalog"]["sections"]] == [
+        "skipped_budget", "skipped_budget",
+    ]

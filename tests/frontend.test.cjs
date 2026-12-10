@@ -1220,3 +1220,42 @@ test('combined discovery rejects unverified category provenance and duplicate id
   await run('runCuratedSearch(activeCuratedIntent(),"spotify--fixture","",false,true)');
   assert.equal(run('state.searchResults.status'),"request_failed");
 });
+
+test('wider catalog rejects foreign query provenance and station identities',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";$("#searchInput").value="relaxing jazz for dinner";
+    showCuratedResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    state.requests=[];
+    api=async path=>{
+      const p=JSON.parse(path.split("?")[1]);state.requests.push(p);
+      const source={id:p.source,kind:"stations"};
+      return {scope:"provider_curated",query:p.q,mode:p.mode,sources:[source],source,
+        categories:[],selected:null,combined:null,catalog_requested:true,
+        catalog:{sections:[{query:p.q,status:"returned",count:1}],returned_count:1,unique_count:1},
+        items:[{uri:p.source+"://playlist/pl.one",catalog_queries:["unverified"]}],
+        status:"returned"};
+    };
+  `);
+  await run('runCuratedSearch(activeCuratedIntent(),"apple_music--fixture","",false,false,true)');
+  assert.equal(run('state.requests[0].catalog'),"1");
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  run(`const originalCatalogApi=api;
+    api=async path=>{
+      const data=await originalCatalogApi(path);
+      data.items[0].catalog_queries=[data.query];
+      return data;
+    };
+  `);
+  await run('runCuratedSearch(activeCuratedIntent(),"apple_music--fixture","",false,false,true)');
+  assert.equal(run('state.searchResults.status'),"returned");
+  run(`const validCatalogApi=api;
+    api=async path=>{
+      const data=await validCatalogApi(path);
+      data.items[0].uri="apple_music--fixture://playlist/ra.station";
+      return data;
+    };
+  `);
+  await run('runCuratedSearch(activeCuratedIntent(),"apple_music--fixture","",false,false,true)');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+});
