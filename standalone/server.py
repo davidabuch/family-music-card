@@ -1323,7 +1323,7 @@ def _search_curated_catalog(result: dict[str, Any], source: str, query: str,
             if not isinstance(raw, dict) or not isinstance(raw.get("playlists"), list):
                 raise MAError("Unexpected playlist catalog response")
             rows = raw["playlists"]
-            limited = len(rows) > 20
+            limited = len(rows) >= 20
             entries = []
             seen: set[str] = set()
             for row in rows[:20]:
