@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.71";
+const APP_VERSION = "0.2.72";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -6,7 +6,8 @@ const state = {
   selectedPlayerId: localStorage.getItem("family-music-player-id") || null,
   view: "now",
   provider: "all",
-  searchType: "albums",
+  searchEngine: localStorage.getItem("family-music-search-engine") === "legacy" ? "legacy" : "2",
+  searchType: localStorage.getItem("family-music-search-engine") === "legacy" ? "albums" : "all",
   searchProfile: localStorage.getItem("family-music-search-profile") || "all",
   searchRequestId: 0,
   searchResults: null,
@@ -976,38 +977,75 @@ const SEARCH_TYPES = {
   playlists: "playlists", radio: "radio",
 };
 
+function searchArtistKey(name) {
+  return String(name || "").normalize("NFKD").replace(/\p{M}/gu, "")
+    .toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim().replace(/^the\s+/, "");
+}
+
+function openSearchArtist(artist) {
+  if (!artist) return;
+  $("#searchInput").value = artist.name;
+  state.artistFilter = artist.name;
+  state.searchType = "albums";
+  syncSearchType();
+  runSearch();
+}
+
+function searchSection(title, kind, items, row = false) {
+  return '<section class="section" data-search-kind="' + kind + '"><h3>' + title +
+    '</h3><div class="' + (row ? "recent-list" : "grid") + '">' +
+    items.map((item) => itemMarkup(item, row)).join("") + '</div></section>';
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
-  const key = SEARCH_TYPES[state.searchType] || "albums";
-  const results = state.searchResults?.[key] || [];
-  const items = state.searchType === "albums" && state.artistFilter
-    ? results.filter((item) => (item.artists || []).some((artist) =>
-        String(artist.name || "").toLocaleLowerCase() === state.artistFilter.toLocaleLowerCase()))
-    : results;
-  const title = {artists: "Artists", albums: "Albums", songs: "Songs",
-    playlists: "Playlists", radio: "Stations"}[state.searchType] || "Albums";
-  if (!items.length) {
-    body.innerHTML = '<div class="empty">No ' + title.toLowerCase() + ' found. Try another search or provider.</div>';
-    return;
-  }
-  body.innerHTML = '<section class="section"><h3>' + title + ' (' + items.length +
-    ')</h3><div class="grid">' + items.map((item) => itemMarkup(item)).join("") +
-    '</div></section>';
-  if (state.searchType === "artists") {
-    body.querySelectorAll(".playable").forEach((button) => {
-      button.addEventListener("click", () => {
-        const artist = findItem(button.dataset.uri, [items]);
-        if (!artist) return;
-        $("#searchInput").value = artist.name;
-        state.artistFilter = artist.name;
-        state.searchType = "albums";
-        syncSearchType();
-        runSearch();
-      });
-    });
+  const data = state.searchResults || {};
+  const titles = {artists: "Artists", albums: "Albums", tracks: "Songs",
+    playlists: "Playlists", radio: "Stations"};
+  const sections = [];
+  const groups = [];
+  const add = (title, kind, items, row = false) => {
+    if (!items.length) return;
+    sections.push(searchSection(title, kind, items, row));
+    groups.push({kind, items});
+  };
+  if (state.searchType === "all") {
+    const top = data.top_result;
+    if (top?.item && Object.hasOwn(titles, top.kind)) {
+      add("Top result", top.kind, [top.item], true);
+    }
+    for (const kind of ["tracks", "artists", "albums", "playlists", "radio"]) {
+      const items = (data[kind] || []).filter(item =>
+        !(top?.kind === kind && item.uri === top.item?.uri));
+      add(titles[kind], kind, items.slice(0, 6), kind === "tracks");
+    }
   } else {
-    wirePlayable(body, [items]);
+    const key = SEARCH_TYPES[state.searchType] || "albums";
+    let items = data[key] || [];
+    if (key === "albums" && state.artistFilter) {
+      items = items.filter(item => (item.artists || []).some(artist =>
+        searchArtistKey(artist.name) === searchArtistKey(state.artistFilter)));
+    }
+    add(titles[key] + " (" + items.length + ")", key, items);
   }
+  const notice = data.search_meta?.status === "partial"
+    ? '<div class="empty">Some results may be missing. Try again in a moment.</div>'
+    : data.search_meta?.account_catalog_may_be_incomplete
+      ? '<div class="favorites-profile-note">Account catalog results may be limited. Everyone searches the shared catalog.</div>'
+      : "";
+  body.innerHTML = notice + (sections.join("") ||
+    '<div class="empty">No matching music found. Try another search or provider.</div>');
+  body.querySelectorAll("[data-search-kind]").forEach((section, index) => {
+    const {kind, items} = groups[index];
+    if (kind === "artists") {
+      section.querySelectorAll(".playable").forEach(button =>
+        button.addEventListener("click", () =>
+          openSearchArtist(findItem(button.dataset.uri, [items]))));
+    } else {
+      wirePlayable(section, [items]);
+    }
+  });
 }
 
 function syncSearchType() {
@@ -1020,13 +1058,18 @@ function syncSearchType() {
 
 async function runSearch() {
   const query = $("#searchInput").value.trim();
-  if (!query) return;
-  if (state.artistFilter && query.toLocaleLowerCase() !== state.artistFilter.toLocaleLowerCase()) state.artistFilter = null;
+  if (!query) {
+    ++state.searchRequestId;
+    state.searchResults = null;
+    $("#searchBody").innerHTML = "";
+    return;
+  }
+  if (state.artistFilter && searchArtistKey(query) !== searchArtistKey(state.artistFilter)) state.artistFilter = null;
   const body = $("#searchBody");
   const requestId = ++state.searchRequestId;
   body.innerHTML = '<div class="empty">Searching…</div>';
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}&engine=${state.searchEngine}`);
     if (requestId !== state.searchRequestId) return;
     state.searchResults = data;
     showSearchResults();
@@ -1612,6 +1655,17 @@ function startVoiceSearch() {
 }
 
 function wire() {
+  syncSearchType();
+  const engineToggle = $("#classicSearch");
+  engineToggle.checked = state.searchEngine === "legacy";
+  engineToggle.addEventListener("change", () => {
+    state.searchEngine = engineToggle.checked ? "legacy" : "2";
+    localStorage.setItem("family-music-search-engine", state.searchEngine);
+    state.searchType = engineToggle.checked ? "albums" : "all";
+    state.artistFilter = null;
+    syncSearchType();
+    runSearch();
+  });
   $("#stopAllMusic").addEventListener("click", stopWholeHouse);
   document.querySelectorAll(".tabbar button[data-view]").forEach((button)=>button.addEventListener("click",()=>setView(button.dataset.view)));
   document.querySelectorAll(".back-now").forEach((b)=>b.addEventListener("click",()=>setView("now")));
@@ -1630,7 +1684,7 @@ function wire() {
       if ($("#searchInput").value.trim()) runSearch();
     });
   });
-  document.querySelectorAll(".provider").forEach((button)=>button.addEventListener("click",()=>{state.provider=button.dataset.provider;document.querySelectorAll(".provider").forEach((n)=>{n.classList.toggle("active",n===button);n.setAttribute("aria-pressed",String(n===button));});if(state.searchResults)runSearch();}));
+  document.querySelectorAll(".provider").forEach((button)=>button.addEventListener("click",()=>{state.provider=button.dataset.provider;document.querySelectorAll(".provider").forEach((n)=>{n.classList.toggle("active",n===button);n.setAttribute("aria-pressed",String(n===button));});if($("#searchInput").value.trim())runSearch();}));
   document.querySelectorAll(".search-type").forEach((button)=>button.addEventListener("click",()=>{state.searchType=button.dataset.type;if(state.searchType!=="albums")state.artistFilter=null;syncSearchType();if(state.searchResults)showSearchResults();}));
   document.querySelectorAll(".favorite-profile").forEach((button)=>{
     const active = button.dataset.favoriteProfile === state.favoritesProfile;
@@ -1651,6 +1705,17 @@ function wire() {
     });
   });
   document.querySelectorAll(".favorite-provider").forEach((button)=>button.addEventListener("click",()=>{state.favoritesProvider=button.dataset.favoriteProvider;document.querySelectorAll(".favorite-provider").forEach((n)=>{n.classList.toggle("active",n===button);n.setAttribute("aria-pressed",String(n===button));});showFavorites();}));
+  $("#searchInput").addEventListener("input", () => {
+    ++state.searchRequestId;
+    state.searchResults = null;
+    $("#searchBody").innerHTML = "";
+    if (state.artistFilter && searchArtistKey($("#searchInput").value) !==
+        searchArtistKey(state.artistFilter)) {
+      state.artistFilter = null;
+      state.searchType = state.searchEngine === "legacy" ? "albums" : "all";
+      syncSearchType();
+    }
+  });
   $("#searchButton").addEventListener("click", runSearch);
   $("#voiceSearch").addEventListener("click", startVoiceSearch);
   $("#searchInput").addEventListener("keydown",(event)=>{if(event.key==="Enter")runSearch();});

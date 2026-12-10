@@ -1,3 +1,12 @@
+## 0.2.72 — Search 2.0 foundation commissioning
+
+- Unified search view and Top Result, normalized artist matching, deterministic
+  relevance and one bounded fallback; classic search toggle.
+- Include library matches suppressed by MA 2.10.15, preserve scoped catalog
+  identities and warn that individual account catalogs may be incomplete.
+- No changes to playback, favorite mutation, group, transport or volume authority.
+- This is a foundation commissioning build, not full Search 2.0.
+
 ## 0.2.51
 
 - Use observed player/coordinator state consistently for Play/Pause; retained queue state cannot override it.

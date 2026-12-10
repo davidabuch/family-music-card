@@ -1,0 +1,25 @@
+# Search acceptance contract
+
+Issue #122. Search changes must not change playback, groups, volume, Pico controls,
+favorite ownership, profile selection or credentials. Default legacy API callers
+remain compatible. Compare using explicit engine=2 and engine=legacy.
+
+## Foundation gates
+- Eagles / The Eagles: artist and related records outrank unrelated title matches.
+- Original query first, bounded alternate, same provider instance scope, no extra
+  request for strong result; fallback failure preserves initial results.
+- Preserve playable URIs and separate versions. No text-only cross-provider merge.
+- All view, top result, category filters and artist drill-down; classic rollback.
+- Profile/provider changes and input edits invalidate stale results.
+- Existing full CI gates and frontend regressions must pass on exact candidate.
+- Live read-only comparison and browser review before promotion.
+
+## Full program (proposed, not achieved)
+150 cases: 25 exact, 20 aliases, 25 typos, 25 combined, 20 dedup, 15 availability,
+20 failure/performance. Exact/normalization 100%; typos and combined top-3 >=95%;
+cached <150ms, first uncached target <1s; no regression. Separate deterministic
+fixtures from live catalog observations. Do not mark complete from CI alone.
+
+- Restore suppressed library matches without claiming personal favorite ownership or
+  substituting another account. Show an explicit account completeness limitation on
+  MA 2.10.15. Verify native instance URI resolution before deployment.
