@@ -1177,3 +1177,46 @@ test('context evidence labels title aliases, category evidence and unconfirmed f
   assert.match(result,/Unconfirmed: &lt;dinner&gt;/);
   assert.ok(!result.includes("<dinner>"));
 });
+
+test('combined discovery rejects unverified category provenance and duplicate identities',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";$("#searchInput").value="relaxing jazz for dinner";
+    showCuratedResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    state.requests=[];
+    api=async path=>{
+      const p=JSON.parse(path.split("?")[1]);state.requests.push(p);
+      const source={id:p.source,kind:"categories"};
+      const category={id:"jazz",name:"Jazz"};
+      return {scope:"provider_curated",query:p.q,mode:p.mode,sources:[source],source,
+        categories:[category],selected:null,combine_requested:true,
+        combined:{sections:[{...category,status:"returned",count:1}],returned_count:1,unique_count:1},
+        items:[{uri:p.source+"://playlist/1",curated_categories:[{id:"foreign",name:"Foreign"}]}],
+        status:"returned"};
+    };
+  `);
+  await run('runCuratedSearch(activeCuratedIntent(),"spotify--fixture","",false,true)');
+  assert.equal(run('state.requests[0].combine'),"1");
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  assert.equal(run('state.searchResults.items.length'),0);
+  run(`const previousApi=api;
+    api=async path=>{
+      const data=await previousApi(path);
+      data.items[0].curated_categories=[{id:"jazz",name:"Jazz"}];
+      return data;
+    };
+  `);
+  await run('runCuratedSearch(activeCuratedIntent(),"spotify--fixture","",false,true)');
+  assert.equal(run('state.searchResults.status'),"returned");
+  assert.equal(run('state.searchResults.items.length'),1);
+  run(`const validApi=api;
+    api=async path=>{
+      const data=await validApi(path);
+      data.items.push({...data.items[0]});
+      data.combined.returned_count=2;
+      return data;
+    };
+  `);
+  await run('runCuratedSearch(activeCuratedIntent(),"spotify--fixture","",false,true)');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+});
