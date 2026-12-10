@@ -256,3 +256,9 @@ name-only Apple mapping is not a valid catalog ID. Native Apple credits may
 use name pseudo-URIs. Implemented verified source selection and native artist
 relations, nested review and album category grouping. Completeness and actual
 playback unverified. CI/deployment/live acceptance pending.
+
+## 0.2.85 live verification
+PR #136 main 2a7ae9d95cc6b6a37a3b291d54cbf2945318f7bc; PR CI 48581303601 and main CI 48581648958 successful. Live version 0.2.85 healthy, 19 players. Beatles Apple 74 albums/10 songs, Spotify 42/10, library 2/10. Abbey Road 2019 Mix 17 tracks, In My Life parent Rubber Soul 15 tracks. Alexis account disconnected per owner; repair deferred. Physical iPhone and playback NOT RUN.
+
+## 0.2.86 candidate
+Bounded native similar-track discovery through existing authenticated backend. Direct MA websocket requires authentication; live endpoint compatibility and recommendations remain unverified. No credential changes or playback.
