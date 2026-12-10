@@ -1094,3 +1094,71 @@ test('genre search does not accept unverified or old-origin responses', async ()
   assert.equal(run('state.searchResults.status'),"request_failed");
   assert.equal(run('state.searchResults.items.length'),0);
 });
+
+test('curated intent recognizes narrow mood and occasion requests', () => {
+  const {run}=standalone();
+  for(const [query,seed,mode] of [
+    ["relaxing jazz for dinner","relaxing jazz for dinner","context"],
+    ["upbeat music for a party","upbeat music for a party","context"],
+    ["music appropriate for bedtime","music appropriate for bedtime","context"],
+    ["Show me chill music","chill music","context"],
+    ["genres & moods","","categories"],
+    ["recommended stations","","stations"],
+    ["discover: acoustic rock","acoustic rock","context"],
+  ]) {
+    const result=run("parseCuratedIntent("+JSON.stringify(query)+")");
+    assert.equal(result.seed,seed,query);assert.equal(result.mode,mode,query);
+  }
+  for(const query of ["Dreams","songs like Dreams","jazz albums","classic rock from the 1970s",
+      "Music for Airports","Songs for a New World","Eagles albums from 1970s"]) {
+    assert.equal(run("parseCuratedIntent("+JSON.stringify(query)+")"),null,query);
+  }
+});
+
+test('curated intent requests source choices without selecting accounts or starting playback',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";state.searchProfile="david";$("#searchInput").value="relaxing jazz for dinner";
+    state.requests=[];showCuratedResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    api=async path=>{
+      const p=JSON.parse(path.split("?")[1]);state.requests.push(p);
+      return {scope:"provider_curated",query:p.q,mode:p.mode,sources:[{id:"spotify--fixture"}],
+        source:p.source?{id:p.source}:null,categories:[],selected:null,items:[],
+        status:p.source?"empty_or_unconfirmed":"choose_source"};
+    };
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.requests.length'),1);
+  assert.equal(run('state.requests[0].source'),"");
+  assert.equal(run('state.requests[0].profile'),"david");
+  assert.equal(run('state.searchResults.status'),"choose_source");
+  await run('runCuratedSearch(activeCuratedIntent(),"spotify--fixture")');
+  assert.equal(run('state.requests.length'),2);
+  assert.equal(run('state.requests[1].source'),"spotify--fixture");
+  assert.equal(run('$("#searchInput").value'),"relaxing jazz for dinner");
+});
+
+test('curated response refuses foreign items and stale scope and preserves literal fallback',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";$("#searchInput").value="mood: dinner";
+    showCuratedResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){}toString(){return "fixture"}};
+    api=async()=>({scope:"provider_curated",query:"dinner",mode:"context",
+      sources:[{id:"spotify--fixture"}],source:{id:"spotify--fixture"},
+      categories:[],selected:null,items:[{uri:"spotify--foreign://playlist/1"}],status:"returned"});
+  `);
+  await run('runCuratedSearch(activeCuratedIntent(),"spotify--fixture")');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  assert.equal(run('state.searchResults.items.length'),0);
+  run('state.literalSearchQuery=$("#searchInput").value');
+  assert.equal(run('activeCuratedIntent()'),null);
+  run('state.literalSearchQuery=null;state.searchEngine="legacy"');
+  assert.equal(run('activeCuratedIntent()'),null);
+  run(`state.searchEngine="2";state.searchProfile="all";
+    api=()=>new Promise(resolve=>{state.finishCurated=resolve});
+  `);
+  const pending=run('runSearch()');
+  run('state.searchProfile="david";state.finishCurated({scope:"provider_curated",query:"dinner",mode:"context",sources:[],source:null,categories:[],items:[],status:"choose_source"})');
+  await pending;
+  assert.notEqual(run('state.searchResults.status'),"choose_source");
+});
