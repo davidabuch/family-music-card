@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.75";
+const APP_VERSION = "0.2.76";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -11,6 +11,7 @@ const state = {
   searchProfile: localStorage.getItem("family-music-search-profile") || "all",
   searchRequestId: 0,
   searchController: null,
+  searchPreviewTimer: null,
   searchResults: null,
   artistFilter: null,
   favoritesProvider: "all",
@@ -249,7 +250,7 @@ function showToast(message, timeout = 1600) {
 }
 
 function setView(view) {
-  if (state.view === "search" && view !== "search" && state.searchController) {
+  if (state.view === "search" && view !== "search" && (state.searchController || state.searchPreviewTimer)) {
     cancelSearch();
     $("#searchBody").innerHTML = "";
   }
@@ -1058,13 +1059,21 @@ function showSearchResults() {
     }
     add(titles[key] + " (" + items.length + ")", key, items);
   }
-  const notice = data.search_meta?.status === "partial"
+  const preview = data.search_meta?.stage === "library";
+  const notice = preview
+    ? '<div class="favorites-profile-note">' + (data.search_meta.full_failed
+      ? "Library matches only · catalog unavailable. Tap Search to retry."
+      : data.search_meta.full_pending
+        ? "Library matches · searching Apple Music and Spotify…"
+        : "Library matches · tap Search for the full catalog.") + '</div>'
+    : data.search_meta?.status === "partial"
     ? '<div class="empty">Some results may be missing. Try again in a moment.</div>'
     : data.search_meta?.account_catalog_may_be_incomplete
       ? '<div class="favorites-profile-note">Account catalog results may be limited. Everyone searches the shared catalog.</div>'
       : "";
   body.innerHTML = notice + (sections.join("") ||
-    '<div class="empty">No matching music found. Try another search or provider.</div>');
+    (preview ? '<div class="empty">No library matches.</div>'
+      : '<div class="empty">No matching music found. Try another search or provider.</div>'));
   body.querySelectorAll("[data-search-kind]").forEach((section, index) => {
     const {kind, items} = groups[index];
     if (kind === "artists") {
@@ -1089,9 +1098,19 @@ function cancelSearch() {
   ++state.searchRequestId;
   state.searchController?.abort();
   state.searchController = null;
+  if (state.searchPreviewTimer !== null) window.clearTimeout(state.searchPreviewTimer);
+  state.searchPreviewTimer = null;
 }
 
-async function runSearch() {
+function scheduleSearchPreview() {
+  if (state.searchEngine !== "2" || $("#searchInput").value.trim().length < 3) return;
+  state.searchPreviewTimer = window.setTimeout(() => {
+    state.searchPreviewTimer = null;
+    if (state.view === "search") void runSearch({previewOnly:true});
+  }, 350);
+}
+
+async function runSearch({previewOnly = false} = {}) {
   cancelSearch();
   state.searchResults = null;
   const query = $("#searchInput").value.trim();
@@ -1104,14 +1123,50 @@ async function runSearch() {
   const requestId = state.searchRequestId;
   const controller = new AbortController();
   state.searchController = controller;
-  body.innerHTML = '<div class="empty">Searching…</div>';
-  try {
-    const data = await api(`/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}&engine=${state.searchEngine}`, {signal: controller.signal});
-    if (requestId !== state.searchRequestId) return;
+  const base = `/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}&engine=${state.searchEngine}`;
+  const current = () => requestId === state.searchRequestId && !controller.signal.aborted;
+  const options = {signal: controller.signal};
+  const show = (data) => {
+    if (!current()) return;
     state.searchResults = data;
     showSearchResults();
+  };
+  const usePreview = state.searchEngine === "2" && query.length >= 3
+    && !/^[a-z][a-z0-9+.-]*:/i.test(query);
+  body.innerHTML = '<div class="empty">' +
+    (previewOnly ? "Searching library…" : "Searching…") + '</div>';
+  let fullFinished = false;
+  let previewData = null;
+  const previewTask = usePreview ? api(base + "&stage=library", options).then(data => {
+    previewData = data;
+    if (!fullFinished && current()) {
+      show({...data, search_meta: {...data.search_meta, stage:"library",
+        full_pending:!previewOnly}});
+    }
+  }).catch(() => {
+    if (previewOnly && current()) {
+      body.innerHTML = '<div class="empty">Library preview unavailable. Tap Search for the full catalog.</div>';
+    }
+  }) : Promise.resolve();
+  try {
+    if (previewOnly) {
+      await previewTask;
+      return;
+    }
+    const data = await api(base, options);
+    fullFinished = true;
+    show(data);
+    // A slow preview must never replace the finished full result.
+    controller.abort();
   } catch (error) {
-    if (requestId === state.searchRequestId && !controller.signal.aborted) {
+    fullFinished = true;
+    if (!current()) return;
+    await previewTask;
+    if (!current()) return;
+    if (previewData) {
+      show({...previewData, search_meta:{...previewData.search_meta,
+        stage:"library", full_failed:true}});
+    } else {
       body.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
     }
   } finally {
@@ -1756,6 +1811,7 @@ function wire() {
       state.searchType = state.searchEngine === "legacy" ? "albums" : "all";
       syncSearchType();
     }
+    scheduleSearchPreview();
   });
   $("#searchButton").addEventListener("click", runSearch);
   $("#voiceSearch").addEventListener("click", startVoiceSearch);

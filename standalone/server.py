@@ -10,6 +10,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import signal
 import threading
@@ -24,10 +25,10 @@ from typing import Any
 from xml.etree import ElementTree
 
 try:
-    from standalone.search_engine import SearchCache, enhanced_search
+    from standalone.search_engine import SearchCache, enhanced_search, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
-    from search_engine import SearchCache, enhanced_search
+    from search_engine import SearchCache, enhanced_search, rank
     from temporary_groups import Observation, TemporaryGroups
 
 ROOT = Path(__file__).resolve().parent
@@ -59,7 +60,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.75"
+APP_VERSION = "0.2.76"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1032,7 +1033,7 @@ def _normalize_search_item(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def search_v2(query: str, provider: str = "all", limit: int = 40,
-              profile: str = "all") -> dict[str, Any]:
+              profile: str = "all", *, library_preview: bool = False) -> dict[str, Any]:
     """Restore MA's library-suppressed catalog matches without widening account scope."""
     if profile not in ("all", *FAVORITE_ACCOUNT_INSTANCES):
         raise ValueError("Unknown search profile")
@@ -1044,6 +1045,14 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
                   if instance.split("--")[0] in domains]
                  if profile != "all" else sorted(domains))
     kinds = ("artists", "albums", "tracks", "playlists", "radio")
+    query = query.strip()
+    if not query or len(query) > 160:
+        raise ValueError("Search must contain 1–160 characters")
+    if library_preview and (len(query) < 3 or re.match(r"^[a-z][a-z0-9+.-]*:", query, re.I)):
+        return {**rank(query, {}, limit), "search_meta": {
+            "engine": "2", "status": "results", "stage": "library",
+            "upstream_calls": 0, "upstream_ms": 0,
+        }}
 
     upstream_calls = 0
     upstream_ms = 0.0
@@ -1060,7 +1069,7 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
             raw = client.command(
                 "music/search", search_query=term,
                 media_types=["artist", "album", "track", "playlist", "radio"],
-                limit=limit, providers=["library", *providers],
+                limit=limit, providers=["library"] if library_preview else ["library", *providers],
             )
         finally:
             upstream_ms += (time.monotonic() - started) * 1000
@@ -1073,7 +1082,8 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
                     continue
                 normalized = _normalize_search_item(item)
                 if not str(item.get("uri", "")).startswith("library://"):
-                    result[kind].append(normalized)
+                    if not library_preview:
+                        result[kind].append(normalized)
                     continue
                 if profile == "all" and provider == "all":
                     result[kind].append(normalized)
@@ -1100,7 +1110,12 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
                     result[kind].append(scoped)
         return result
 
-    result = enhanced_search(query, retrieve, limit, (MAError, TimeoutError))
+    if library_preview:
+        result = rank(query, retrieve(query), limit)
+        result["search_meta"] = {"engine": "2", "status": "results", "stage": "library"}
+    else:
+        result = enhanced_search(query, retrieve, limit, (MAError, TimeoutError))
+        result["search_meta"]["stage"] = "full"
     result["search_meta"].update({"upstream_calls": upstream_calls,
                                   "upstream_ms": round(upstream_ms)})
     if profile != "all":
@@ -1116,6 +1131,15 @@ def cached_search_v2(query: str, provider: str = "all", limit: int = 40,
     key = (query, provider, profile, limit)
     return SEARCH_CACHE.get_or_load(
         key, lambda: search_v2(query, provider, limit, profile)
+    )
+
+
+def cached_library_preview(query: str, provider: str = "all",
+                           profile: str = "all") -> dict[str, Any]:
+    """One bounded library query, no remote fallback or cross-stage cache reuse."""
+    return SEARCH_CACHE.get_or_load(
+        ("library-preview", query, provider, profile, 8),
+        lambda: search_v2(query, provider, 8, profile, library_preview=True),
     )
 
 
@@ -1460,7 +1484,12 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 profile = query.get("profile", ["all"])[0]
                 engine = query.get("engine", ["legacy"])[0]
-                if engine == "2":
+                stage = query.get("stage", ["full"])[0]
+                if stage == "library" and engine == "2":
+                    self._send_json(cached_library_preview(term, provider, profile))
+                elif stage != "full":
+                    self._send_json({"error": "Unknown search stage"}, HTTPStatus.BAD_REQUEST)
+                elif engine == "2":
                     self._send_json(cached_search_v2(term, provider, profile=profile))
                 elif engine == "legacy":
                     self._send_json(search(term, provider, profile=profile))

@@ -57,3 +57,13 @@ provider failures. Two HTTP searches maximum enter the shared six-slot pool.
 Identical V2 searches share a pending result. Browser cancellation prevents
 obsolete rendering, not guaranteed upstream cancellation. Metadata separates
 origin and MA timings. Typeahead remains gated on further work.
+
+## Progressive search
+A 350 ms debounce after three characters invokes a single library-only query
+(limit 8 per kind). It is a preview, not the full streaming catalog. Full
+search remains explicit (button, Enter, voice or artist selection), runs in
+parallel with a preview, and replaces it on success. Failure retains labeled
+library matches. Both paths honor request identity and cancellation. Preview
+and full cache keys are separate; library scope cannot expose another user's
+personal playlist. Provider URI inputs skip preview. No per-keystroke remote
+catalog requests. This is local-library typeahead, not global autocomplete.

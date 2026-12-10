@@ -31,3 +31,8 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
 - Cache hits under 150 ms at origin, bounded memory and admission, no empty or
   explicitly partial cache entries, no cross-profile reuse or stale rendering.
   Cold search under 1 second remains a target; measure origin independently.
+
+- Preview: one bounded library-only request, scoped by profile/provider, no
+  streaming fallback on typing. No stale rendering or preview overwriting
+  completed full results; label partial coverage and retain preview on failure.
+  Measure preview time separately from full catalog time.

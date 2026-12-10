@@ -1,3 +1,11 @@
+## 0.2.76 — Progressive library search commissioning
+
+- Debounced library previews after three characters, with full catalog search
+  on explicit submission. Full results supersede previews, not vice versa.
+- Clearly label library-only results; retain them if full catalog fails.
+- Preserve provider/profile scope, bound preview size, skip URI resolution
+  in previews, and keep classic search available.
+
 ## 0.2.75 — Search latency and isolation commissioning
 
 - Bounded 30-second process-local search cache scoped to exact query, profile,
