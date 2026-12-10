@@ -576,3 +576,28 @@ test('classic search and short inputs never issue library previews', async () =>
   assert.equal(run('state.searchCalls.length'),2);
   assert.equal(run('state.searchCalls.some(path=>path.includes("stage=library"))'),false);
 });
+
+
+test('correction label escapes names and only active result may initiate a search', () => {
+  const {run} = standalone();
+  const markup = run(`searchCorrectionMarkup({suggested_query:"A < B"})`);
+  assert.match(markup,/A &lt; B/);
+  run(`state.searchResults={suggested_query:"Fleetwood Mac"};
+    state.searchType="albums";state.artistFilter="Old";
+    state.searchCalls=0;syncSearchType=()=>{};
+    runSearch=()=>{state.searchCalls++};
+    applySearchCorrection({suggested_query:"Stale"});
+  `);
+  assert.equal(run('state.searchCalls'),0);
+  run('applySearchCorrection(state.searchResults)');
+  assert.equal(run('$("#searchInput").value'),"Fleetwood Mac");
+  assert.equal(run('state.searchType'),"all");
+  assert.equal(run('state.artistFilter'),null);
+  assert.equal(run('state.searchCalls'),1);
+});
+
+test('shareable URI input never schedules a library preview', () => {
+  const {run} = standalone();
+  run(`$("#searchInput").value="https://open.spotify.com/track/example";scheduleSearchPreview()`);
+  assert.equal(run('state.searchPreviewTimer'),null);
+});

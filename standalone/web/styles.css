@@ -101,3 +101,5 @@
 #stopAllMusic:disabled{opacity:.45}
 
 .search-result{min-width:0;display:flex;flex-direction:column;gap:3px}.search-result>.media-item,.search-result>.recent-item{width:100%;min-width:0}.search-edition{font-size:11px;color:#c6bfbb;padding:0 8px;overflow-wrap:anywhere}.search-sources{font-size:12px;color:#c6bfbb;padding:4px 8px}.search-sources summary{cursor:pointer;padding:6px 0}.search-source{display:block;width:100%;text-align:left;border:0;border-radius:8px;background:#ffffff10;color:#fff;margin:4px 0;padding:8px;overflow-wrap:anywhere}
+
+.search-correction{font-size:14px;color:#ddd;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;padding:10px;border-radius:12px;background:#ffffff0a}.search-correction button{background:none;border:0;color:#ff5b80;font:inherit;font-weight:700;padding:6px;cursor:pointer;text-align:left;overflow-wrap:anywhere}.search-correction span{font-size:11px;color:#aaa}

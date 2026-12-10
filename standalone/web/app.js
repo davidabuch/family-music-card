@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.76";
+const APP_VERSION = "0.2.77";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1028,6 +1028,21 @@ function searchSection(title, kind, items, row = false) {
     items.map((item) => searchItemMarkup(item, row)).join("") + '</div></section>';
 }
 
+function searchCorrectionMarkup(data) {
+  if (typeof data?.suggested_query !== "string" || !data.suggested_query.trim()) return "";
+  return '<div class="search-correction">Likely match: <button type="button" id="searchCorrection">' +
+    escapeHtml(data.suggested_query) + '</button><span>Search this spelling</span></div>';
+}
+
+function applySearchCorrection(data) {
+  if (state.searchResults !== data || !data?.suggested_query) return;
+  $("#searchInput").value = data.suggested_query;
+  state.artistFilter = null;
+  state.searchType = "all";
+  syncSearchType();
+  void runSearch();
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
@@ -1071,9 +1086,10 @@ function showSearchResults() {
     : data.search_meta?.account_catalog_may_be_incomplete
       ? '<div class="favorites-profile-note">Account catalog results may be limited. Everyone searches the shared catalog.</div>'
       : "";
-  body.innerHTML = notice + (sections.join("") ||
+  body.innerHTML = notice + searchCorrectionMarkup(data) + (sections.join("") ||
     (preview ? '<div class="empty">No library matches.</div>'
       : '<div class="empty">No matching music found. Try another search or provider.</div>'));
+  body.querySelector("#searchCorrection")?.addEventListener("click", () => applySearchCorrection(data));
   body.querySelectorAll("[data-search-kind]").forEach((section, index) => {
     const {kind, items} = groups[index];
     if (kind === "artists") {
@@ -1103,7 +1119,8 @@ function cancelSearch() {
 }
 
 function scheduleSearchPreview() {
-  if (state.searchEngine !== "2" || $("#searchInput").value.trim().length < 3) return;
+  const query = $("#searchInput").value.trim();
+  if (state.searchEngine !== "2" || query.length < 3 || /^[a-z][a-z0-9+.-]*:/i.test(query)) return;
   state.searchPreviewTimer = window.setTimeout(() => {
     state.searchPreviewTimer = null;
     if (state.view === "search") void runSearch({previewOnly:true});
@@ -1114,7 +1131,8 @@ async function runSearch({previewOnly = false} = {}) {
   cancelSearch();
   state.searchResults = null;
   const query = $("#searchInput").value.trim();
-  if (!query) {
+  if (!query || (previewOnly && (state.searchEngine !== "2" ||
+      query.length < 3 || /^[a-z][a-z0-9+.-]*:/i.test(query)))) {
     $("#searchBody").innerHTML = "";
     return;
   }

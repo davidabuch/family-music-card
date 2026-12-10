@@ -104,3 +104,22 @@ other local items, confirming supported preview path. No playback stimulus.
 Library-only typeahead and progressive full submission implemented. Full catalog
 still waits on MA. Candidate CI and live verification pending. iOS browser
 interaction and physical playback remain NOT RUN.
+
+## 0.2.76 live evidence
+PR #127 merged f1b5bcb99e5d3306bbb2ae853c769ae6ee5f2f8b; tested tree
+22ff6696c36b5d9f06cb585bbca5f7908f72799c, CI run 48481780167 green.
+Supervisor and /api/info and /api/health confirmed 0.2.76, 19 players.
+Library preview Eag/Eagles Everyone 11/7 ms; Eag David Spotify 6 ms,
+Kaelah Spotify 6 ms, David Apple 9 ms (origin request_ms). Distinct scoped
+native artist IDs returned. Full Eagles and The Eagles correctly ranked;
+Hotel California Eagles retained 24 cards and 39 source URIs. Library-only
+preview API HA OBSERVED, not actual iPhone interaction. Connector overhead
+and typing debounce excluded. Full cold latency remains outstanding.
+
+## 0.2.77 baseline and candidate
+0.2.76 Fleetwood Mak: correct candidate but no Top Result, two calls, 208 ms
+with warm MA. Beatls: exact unrelated playlist promoted, Beatles retrieved,
+6962 ms. Hotel Californa Eagles: expected track retrieved, no Top Result,
+14673 ms and two upstream calls. Candidate corrects from existing retrieved
+items, preserves original query until explicit selection, adds regressions for
+ambiguous names and exact-match protection. CI/live evidence pending.

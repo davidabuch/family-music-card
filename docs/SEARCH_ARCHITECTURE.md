@@ -67,3 +67,13 @@ library matches. Both paths honor request identity and cancellation. Preview
 and full cache keys are separate; library scope cannot expose another user's
 personal playlist. Provider URI inputs skip preview. No per-keystroke remote
 catalog requests. This is local-library typeahead, not global autocomplete.
+
+## Candidate-backed correction
+A one-token, one-edit match (including adjacent transposition) can suggest a
+corroborated artist or unambiguous combined artist/title from retrieved items.
+Artist evidence uses distinct credited tracks/albums, requiring at least two;
+competing spellings must have a sufficient evidence gap. Exact artist/recording
+matches retain priority. An exact playlist stays in its category even when a
+corroborated artist is promoted. Re-rank existing candidates, do not silently
+rewrite typed text or issue extra provider calls. Explicit selection submits the
+suggestion. This is bounded candidate-backed correction, not a global lexicon.
