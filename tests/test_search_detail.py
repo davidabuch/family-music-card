@@ -395,3 +395,113 @@ def test_saved_artist_discovery_requires_linked_source(monkeypatch):
     data = server.search_discovery("library://artist/40", catalog=f"{APPLE}://artist/seed")
     assert data["status"] == "returned"
     assert data["artists"][0]["uri"] == f"{APPLE}://artist/other"
+
+def test_era_filters_reported_album_years_without_guessing_or_playing(monkeypatch):
+    artist = item("artist", "1", name="Eagles")
+    albums = [
+        item("album", "a", year=1970, album_type="album"),
+        item("album", "b", year=1979, album_type="compilation"),
+        item("album", "c", year=1976, album_type="live"),
+        item("album", "d", year=1980, album_type="album"),
+        item("album", "e", album_type="album", name="Best of 1975"),
+        item("album", "f", year=1975, album_type="single"),
+        item("album", "g", year=1978, album_type="album", version="Single"),
+        item("album", "h", year=1976, album_type="unknown"),
+        item("album", "i", year=1976, album_type="album", version="Expanded"),
+        item("album", "j", ALEXIS, year=1976, album_type="album"),
+        item("album", "k", year=0, album_type="album"),
+        item("album", "l", year=True, album_type="album"),
+        item("album", "m", year=1977, album_type="soundtrack"),
+    ]
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        return artist if name == "music/item_by_uri" else albums
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_detail(f"{APPLE}://artist/1", "david", "apple", era="1970-1979")
+    assert [a["uri"] for a in data["albums"]] == [
+        f"{APPLE}://album/{i}" for i in ("a", "b", "c", "i", "m")
+    ]
+    assert data["era"] == {
+        "from": 1970, "to": 1979, "scanned": 12, "unknown_year": 3,
+        "outside_era": 1, "other_release": 3, "matched": 5,
+    }
+    assert data["section_states"] == {"albums": "limited"}
+    assert not data["top_tracks"]
+    assert [name for name, _ in calls] == [
+        "music/item_by_uri", "music/artists/artist_albums"
+    ]
+    assert calls[-1][1]["provider_instance_id_or_domain"] == APPLE
+    exact = server.search_detail(f"{APPLE}://artist/1", "david", era="1976-1976")
+    assert [a["uri"] for a in exact["albums"]] == [
+        f"{APPLE}://album/c", f"{APPLE}://album/i"
+    ]
+
+
+def test_era_shared_seed_requires_explicit_scoped_source(monkeypatch):
+    raw = {"uri": "library://artist/1", "media_type": "artist", "name": "Eagles",
+           "provider_mappings": [
+               {"provider_instance": APPLE, "item_id": "1", "available": True},
+               {"provider_instance": ALEXIS, "item_id": "1", "available": True},
+           ]}
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return raw
+        return [item("album", "1", year=1976, album_type="album")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_detail("library://artist/1", era="1970-1979")
+    assert data["catalog"] is None
+    assert data["era"]["choose_source"] is True
+    assert len(calls) == 1
+    assert [c["uri"] for c in data["catalog_choices"]] == [
+        "library://artist/1", f"{APPLE}://artist/1", f"{ALEXIS}://artist/1"
+    ]
+    data = server.search_detail("library://artist/1",
+                                catalog=f"{APPLE}://artist/1", era="1970-1979")
+    assert data["era"]["matched"] == 1
+    with pytest.raises(ValueError, match="not linked"):
+        server.search_detail("library://artist/1",
+                             catalog=f"{APPLE}://artist/unlinked", era="1970-1979")
+    with pytest.raises(ValueError, match="outside selected search scope"):
+        server.search_detail("library://artist/1", "david", era="1970-1979")
+    with pytest.raises(ValueError, match="outside selected account"):
+        server.search_detail(f"{ALEXIS}://artist/1", "david", era="1970-1979")
+
+
+@pytest.mark.parametrize("era", ["1970", "1971-1979", "1970-1980",
+                                "1979-1970", "0000-0000", "1970-NaN"])
+def test_invalid_era_rejected_before_provider_call(monkeypatch, era):
+    def command(*args, **kwargs):
+        pytest.fail("invalid era must not call MA")
+
+    monkeypatch.setattr(server.client, "command", command)
+    with pytest.raises(ValueError):
+        server.search_detail(f"{APPLE}://artist/1", "david", era=era)
+
+
+def test_era_rejects_track_seed_before_provider_call(monkeypatch):
+    def command(*args, **kwargs):
+        pytest.fail("track seed must not call MA for an album era")
+
+    monkeypatch.setattr(server.client, "command", command)
+    with pytest.raises(ValueError):
+        server.search_detail(f"{APPLE}://track/1", "david", era="1970-1979")
+
+
+def test_era_listing_failure_distinct_from_zero_matches(monkeypatch):
+    def command(name, **args):
+        if name == "music/item_by_uri":
+            return item("artist", "1")
+        raise server.MAError("temporary provider problem")
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_detail(f"{APPLE}://artist/1", "david", era="1970-1979")
+    assert data["section_states"] == {"albums": "request_failed"}
+    assert data["era"]["matched"] == 0
+    assert data["albums"] == []

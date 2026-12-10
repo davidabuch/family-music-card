@@ -942,3 +942,70 @@ test('relation scope changes reject late seed responses', async () => {
   await pending;
   assert.ok(run('state.rendered.every(x=>!x.artists.some(a=>a.name==="Old scope"))'));
 });
+
+test('era intent supports exact release years and decades without guessing song dates', () => {
+  const {run} = standalone();
+  const cases = [
+    ["Eagles albums from the 1970s","Eagles",1970,1979],
+    ["Show me albums by The Beatles released in 1969","The Beatles",1969,1969],
+    ["1960s albums by The Beatles","The Beatles",1960,1969],
+    ["Fleetwood Mac albums in 1977","Fleetwood Mac",1977,1977],
+    ["Find albums by Beyoncé from the 2010s","Beyoncé",2010,2019],
+  ];
+  for (const [query,seed,from,to] of cases) {
+    const result=run("parseEraIntent("+JSON.stringify(query)+")");
+    assert.equal(result.kind,"artists",query);
+    assert.equal(result.seed,seed,query);
+    assert.equal(result.era.from,from,query);
+    assert.equal(result.era.to,to,query);
+  }
+  for(const query of ["Beatles songs from the 1960s","Eagles albums from 1975s",
+      "albums from 1970s","1970s rock","Eagles albums from 1970 to 1975",
+      "Hotel California","Eagles albums from the 70s","1970s albums by"]) {
+    assert.equal(run("parseEraIntent("+JSON.stringify(query)+")"),null,query);
+  }
+});
+
+test('era search requests only the artist seed; original query and correction preserve year', async () => {
+  const {run} = standalone();
+  run(`state.view="search";state.searchProfile="david";state.provider="apple";
+    $("#searchInput").value="Eagls albums from the 1970s";
+    state.calls=[];showRelationSeeds=()=>{};showSearchResults=()=>{};
+    api=async path=>{state.calls.push(path);return {artists:[{name:"Eagles"}]}};
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.calls.length'),2);
+  assert.ok(run('state.calls.every(p=>p.includes("q=Eagls&provider=apple&profile=david&engine=2"))'));
+  assert.equal(run('$("#searchInput").value'),"Eagls albums from the 1970s");
+  run(`state.searchResults={suggested_query:"Eagles"};syncSearchType=()=>{};
+    runSearch=()=>{};applySearchCorrection(state.searchResults)`);
+  assert.equal(run('$("#searchInput").value'),"Eagles albums from 1970s");
+  run('state.literalSearchQuery=$("#searchInput").value');
+  assert.equal(run('activeRelationIntent()'),null);
+  run('state.literalSearchQuery=null;state.searchEngine="legacy"');
+  assert.equal(run('activeRelationIntent()'),null);
+});
+
+test('era review carries exact range and fails closed on an older response', async () => {
+  const {run} = stateUI();
+  run(`state.view="search";$("#searchInput").value="Eagles albums from 1970s";
+    renderSearchDetail=()=>{};
+    globalThis.URLSearchParams=class {
+      constructor(values){state.detailParams=values}
+      set(k,v){state.detailParams[k]=v}
+      toString(){return "fixture"}
+    };
+    api=async()=>({selected:{uri:"library://artist/1"},catalog:null});
+    state.playCalls=0;playItem=()=>state.playCalls++;
+    state.discoveryCalls=0;loadDiscovery=()=>state.discoveryCalls++;
+  `);
+  await run('openSearchDetail({uri:"library://artist/1"},"artists",{era:{from:1970,to:1979}})');
+  assert.equal(run('state.detailParams.era'),"1970-1979");
+  assert.equal(run('state.searchDetail.data'),null);
+  assert.match(run('state.searchDetail.error'),/Release-year results unavailable/);
+  run('api=async()=>({selected:{uri:"library://artist/1"},catalog:null,era:{from:1970,to:1979,choose_source:true}})');
+  await run('openSearchDetail({uri:"library://artist/1"},"artists",{era:{from:1970,to:1979}})');
+  assert.equal(run('state.searchDetail.data.era.choose_source'),true);
+  assert.equal(run('state.playCalls'),0);
+  assert.equal(run('state.discoveryCalls'),0);
+});

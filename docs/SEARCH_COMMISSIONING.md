@@ -274,3 +274,9 @@ PR #138 exact corrected head df01d6671694ad330bc71205cc40e14259124bfc CI 4859154
 
 ## 0.2.88 candidate
 Narrow conversational relation grammar, original input and literal fallback, seed-only catalog retrieval, explicit seed and source selection, automatic read-only discovery after verified selection. Node and WebKit regression tests. CI, deploy and live path verification pending.
+
+## 0.2.88 release
+PR #139 head 2b3599387f5716168ff479b99c036a8f522dffd6 CI 48593563876 success (294 tests, 16 subtests, frontend and WebKit); exact main 2a495009930f20253b228ea8b7b856ad308f468a CI 48593944054 success; eight app/test blobs matched. Supervisor and runtime assets 0.2.88, 19 players. Eagles correct shared artist, explicit Apple source 9 verified related artists (limited); Hotel California top three Eagles recordings, shared remaster explicit Spotify source 25 songs. Read-only API equivalents and fixture WebKit separate from actual iPhone NOT RUN. PR #139 comment 7593054064. Paused room unchanged; no playback or credential changes.
+
+## 0.2.89 candidate
+Artist album-era grammar and validated server-side filtering. Live preflight confirms Apple Eagles 20 artist album entries with integer reported years, including 1970s albums, distinct deluxe editions, later compilations and an explicitly Single version classified as album. No original recording-year claim. Shared artist requires explicit catalog; no top-song request. Exact range and candidate evidence counts verified in tests; CI, deployment and live era API pending.
