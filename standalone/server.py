@@ -29,14 +29,20 @@ from xml.etree import ElementTree
 
 try:
     from standalone.context_search import (
-        interpret_context, interpret_plan, plan_album_evidence, rank_context,
+        interpret_context,
+        interpret_plan,
+        plan_album_evidence,
+        rank_context,
         select_context_categories,
     )
     from standalone.search_engine import SearchCache, enhanced_search, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
     from context_search import (
-        interpret_context, interpret_plan, plan_album_evidence, rank_context,
+        interpret_context,
+        interpret_plan,
+        plan_album_evidence,
+        rank_context,
         select_context_categories,
     )
     from search_engine import SearchCache, enhanced_search, rank
