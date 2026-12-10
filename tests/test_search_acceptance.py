@@ -111,7 +111,7 @@ TYPOS = [
     ("Beatels", "artists", "beatles"), ("Beyoncee", "artists", "beyonce"),
     ("Eagels", "artists", "eagles"), ("Led Zepplein", "artists", "zeppelin"),
     ("Daft Pnk", "artists", "daft"), ("Norah Jons", "artists", "norah"),
-    ("Miels Davis", "artists", "miles"), ("Dire Straits", "artists", "dire"),
+    ("Miels Davis", "artists", "miles"), ("Dire Striats", "artists", "dire"),
     ("Adlee", "artists", "adele"), ("Radiohed", "artists", "radiohead"),
     ("Coldpaly", "artists", "coldplay"), ("Taylr Swift", "artists", "taylor"),
     ("Micheal Jackson", "artists", "michael"), ("Stevie Wodner", "artists", "stevie"),
