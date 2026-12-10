@@ -1224,7 +1224,8 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
                for instance in instances if instance.split("--")[0] in domains]
     result: dict[str, Any] = {
         "scope": "provider_curated", "query": query, "mode": mode,
-        "semantic": interpret_context(query), "sources": sources, "source": None, "categories": [], "selected": None,
+        "semantic": interpret_context(query), "sources": sources,
+        "source": None, "categories": [], "selected": None,
         "items": [], "status": "choose_source" if sources else "scope_unsupported",
         "limited": False,
     }
