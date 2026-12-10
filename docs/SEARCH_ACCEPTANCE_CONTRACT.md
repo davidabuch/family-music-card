@@ -46,3 +46,10 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   shared queue history attribution, no cross-profile reuse, no additional
   provider searches. Server Top Result and relevance tiers unchanged. No
   claim of actual listening from a play-command acceptance.
+
+- Availability metadata is evidence only, not verified playability. Preserve
+  exact identities and saved items. Source preference only within compatible
+  recording groups. Do not blacklist or delete music after a transient failure.
+- Independent 150-case deterministic suite: 95 relevance, 20 identity,
+  15 availability-evidence, 20 resilience. Cold latency, provider failure
+  attribution and actual device/playback behavior are separate live gates.

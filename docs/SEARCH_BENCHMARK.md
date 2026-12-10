@@ -31,3 +31,12 @@ retained; no arbitrary special case). Python suite 205 passed, 16 subtests
 passed. Hosted validation failed only Ruff E501 on a fixture line, corrected
 for proposed 0.2.79 release. Final CI and live checks pending. The 55 remaining
 benchmark cases and external-provider/device gates are still outstanding.
+
+## Full deterministic suite candidate (0.2.80)
+Added tests/test_search_resilience_acceptance.py: 20 recording identity, 15
+availability evidence and 20 failure/resilience cases. Together with the 95
+relevance cases this is the planned 150-case synthetic suite. No fixture
+relabels a provider's reported availability as confirmed playback. Resilience
+cases test scope, cache bounds/expiry, partial fallback, admission and retry;
+actual cold latency, provider recall/failure attribution and real-device
+commissioning remain separate, unresolved gates. Final scores pending CI.
