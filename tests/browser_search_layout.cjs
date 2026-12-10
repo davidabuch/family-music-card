@@ -74,6 +74,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/search-curated"){
             const q=url.searchParams.get("q"),mode=url.searchParams.get("mode");
             const id=url.searchParams.get("source"),category=url.searchParams.get("category");
+            const combine=url.searchParams.get("combine")==="1";
             const profile=url.searchParams.get("profile"),provider=url.searchParams.get("provider");
             const sources=[
               {id:"spotify--fixture",label:"Spotify · David",kind:"categories"},
@@ -92,19 +93,25 @@ test("WebKit search results remain visible and scrollable above reduced viewport
             const categories=source?.kind==="categories"?[
               {id:"jazz",name:"Dinner Jazz",matched_terms:["dinner","jazz"],
                 context_evidence:evidence([[0,"title","exact","jazz"],[2,"title","exact","dinner"]])},
+              {id:"chill",name:"Chill",matched_terms:[],context_evidence:evidence([[1,"title","alias","chill"]])},
               {id:"rock",name:"Rock",matched_terms:[],context_evidence:evidence([])}
             ]:[];
             const selected=categories.find(c=>c.id===category)||null;
-            const items=selected?[{uri:id+"://playlist/1",name:"Mellow Jazz Dinner",media_type:"playlist",matched_terms:["jazz","dinner"],
+            const combined=combine&&source?.kind==="categories"?{sections:[
+              {id:"jazz",name:"Dinner Jazz",status:"returned",count:2},
+              {id:"chill",name:"Chill",status:"request_failed",count:0}
+            ],unique_count:2,returned_count:2}:null;
+            const items=(selected||combined)?[{uri:id+"://playlist/1",name:"Mellow Jazz Dinner",media_type:"playlist",matched_terms:["jazz","dinner"],
                 context_evidence:evidence([[0,"title","exact","jazz"],[1,"title","alias","mellow"],[2,"title","exact","dinner"]])},
               {uri:id+"://playlist/2",name:"Other Music",media_type:"playlist",matched_terms:[],
                 context_evidence:evidence([[0,"category","exact","jazz"],[2,"category","exact","dinner"]])}]:
               source?.kind==="stations"?[{uri:id+"://playlist/ra.1",name:"Personal station",media_type:"playlist",matched_terms:[],
                 context_evidence:evidence([])}]:[];
-            curatedRequests.push({q,mode,id,category,profile,provider});
+            if(combined)items.forEach(item=>item.curated_categories=[{id:"jazz",name:"Dinner Jazz"}]);
+            curatedRequests.push({q,mode,id,category,profile,provider,combine});
             json={scope:"provider_curated",query:q,mode,sources,source,categories,selected,items,
-              semantic:{state:"structured",facets},
-              status:!source?"choose_source":source.kind==="categories"&&!selected?"choose_category":"returned"};
+              semantic:{state:"structured",facets},combined,combine_requested:combine,limited:!!combined,
+              status:!source?"choose_source":combined?"limited":source.kind==="categories"&&!selected?"choose_category":"returned"};
           }
           if(url.pathname==="/api/search-genre"){
             const q=url.searchParams.get("q"), kind=url.searchParams.get("kind");
@@ -400,12 +407,20 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(curatedRequests.at(-1).profile,"david");
         assert.equal(curatedRequests.at(-1).id,"");
         await page.locator("[data-curated-source]").filter({hasText:"Spotify"}).click();
-        await page.locator("[data-curated-category]").filter({hasText:"Dinner Jazz"}).waitFor();
+        await page.locator(".combined-discovery").filter({hasText:"2 unique results"}).waitFor();
+        assert.match(await page.locator(".combined-discovery").textContent(),/Chill: 0 \(failed\)/);
         assert.equal(curatedRequests.at(-1).id,"spotify--fixture");
         assert.equal(curatedRequests.at(-1).category,"");
+        assert.equal(curatedRequests.at(-1).combine,true);
+        await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().waitFor();
+        assert.equal(await page.locator("#playCurated").count(),0);
+        await page.locator("#searchBody .search-edition").filter({hasText:"Found in: Dinner Jazz"}).first().waitFor();
+        await page.locator("#searchBody .combined-category-options > summary").click();
         await page.locator("[data-curated-category]").filter({hasText:"Dinner Jazz"}).click();
         await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().waitFor();
         assert.equal(curatedRequests.at(-1).category,"jazz");
+        assert.equal(curatedRequests.at(-1).combine,false);
+        assert.equal(await page.locator(".combined-discovery").count(),0);
         assert.equal(await page.locator("#playCurated").count(),0);
         await page.locator('#searchBody section[data-search-kind="playlists"]').filter({hasText:"Name evidence for every facet"}).waitFor();
         await page.locator('#searchBody section[data-search-kind="playlists"]').filter({hasText:"Partial facet evidence"}).waitFor();
@@ -419,6 +434,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator("#searchBody .detail-notice").filter({hasText:"not a general mood catalog"}).waitFor();
         await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().waitFor();
         assert.equal(curatedRequests.at(-1).id,"apple_music--fixture");
+        assert.equal(curatedRequests.at(-1).combine,false);
         assert.equal(await page.locator("#playCurated").count(),0);
         await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().click();
         await page.locator("#playCurated").waitFor();
