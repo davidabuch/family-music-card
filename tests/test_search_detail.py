@@ -627,3 +627,103 @@ def test_genre_conflicting_taxonomy_not_reported_as_no_matches(monkeypatch):
     assert result["status"] == "unverified_taxonomy"
     assert result["taxonomy_evidence"] == {"received": 2, "rejected": 2, "verified": 0}
     assert not result["choices"]
+
+def _curated_category(source, ident="dinner", name="Dinner Jazz"):
+    return {"media_type": "folder", "item_id": ident, "name": name,
+            "provider": source, "path": f"{source}://categories/{ident}"}
+
+
+def test_curated_sources_are_explicit_and_scoped(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("source must be selected first"))
+    result = server.search_curated("relaxing jazz for dinner", "david")
+    assert result["status"] == "choose_source"
+    assert {s["id"] for s in result["sources"]} == set(
+        server.FAVORITE_ACCOUNT_INSTANCES["david"]
+    )
+    assert not result["items"] and not result["categories"]
+    result = server.search_curated("", "kaelah", "spotify", "stations")
+    assert result["status"] == "scope_unsupported"
+    with pytest.raises(ValueError, match="outside selected account"):
+        server.search_curated("jazz", "david", source=ALEXIS)
+    with pytest.raises(ValueError):
+        server.search_curated("jazz", category="dinner")
+
+
+def test_curated_spotify_requires_verified_category_and_exact_playlist_mapping(monkeypatch):
+    source = server.FAVORITE_ACCOUNT_INSTANCES["kaelah"][0]
+    other = server.FAVORITE_ACCOUNT_INSTANCES["david"][0]
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if args["path"] == f"{source}://categories":
+            return [{"name": ".."}, _curated_category(source),
+                    _curated_category(other, "foreign"),
+                    _curated_category(source, "dinner"),
+                    _curated_category(source, "rock", "Rock")]
+        return [item("playlist", "one", source, name="Jazz for Dinner"),
+                item("playlist", "two", other, name="Dinner"),
+                item("playlist", "one", source),
+                item("playlist", "three", source, name="Other music")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_curated("relaxing jazz for dinner", "kaelah", source=source)
+    assert result["status"] == "choose_category" and result["limited"]
+    assert result["categories"] == [
+        {"id": "dinner", "name": "Dinner Jazz", "matched_terms": ["dinner", "jazz"]},
+        {"id": "rock", "name": "Rock", "matched_terms": []},
+    ]
+    assert len(calls) == 1 and not result["items"]
+    with pytest.raises(ValueError, match="verified native listing"):
+        server.search_curated("jazz", "kaelah", source=source, category="foreign")
+    assert len(calls) == 2
+    result = server.search_curated("jazz for dinner", "kaelah",
+                                   source=source, category="dinner")
+    assert [x["uri"] for x in result["items"]] == [
+        f"{source}://playlist/one", f"{source}://playlist/three",
+    ]
+    assert result["items"][0]["matched_terms"] == ["dinner", "jazz"]
+    assert result["items"][1]["matched_terms"] == []
+    assert calls[-2:] == [
+        ("music/browse", {"path": f"{source}://categories"}),
+        ("music/browse", {"path": f"{source}://categories/dinner"}),
+    ]
+
+
+def test_curated_apple_returns_only_native_account_station_playlists(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        return [{"name": ".."}, item("playlist", "ra.123", APPLE, name="Jazz Station"),
+                item("playlist", "ra.456", ALEXIS, name="Other account"),
+                item("playlist", "ordinary", APPLE), item("track", "ra.789", APPLE)]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_curated("jazz", "david", "apple", source=APPLE)
+    assert data["source"]["kind"] == "stations"
+    assert [x["uri"] for x in data["items"]] == [f"{APPLE}://playlist/ra.123"]
+    assert data["items"][0]["matched_terms"] == ["jazz"]
+    assert data["status"] == "limited"
+    assert calls == [("music/browse", {"path": f"{APPLE}://stations"})]
+    with pytest.raises(ValueError):
+        server.search_curated("", "david", source=APPLE, category="jazz")
+
+
+def test_curated_empty_failure_and_bounds(monkeypatch):
+    source = server.FAVORITE_ACCOUNT_INSTANCES["kaelah"][0]
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: [{"name": ".."}])
+    assert server.search_curated("", source=source)["status"] == "empty_or_unconfirmed"
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: [
+        _curated_category(source, str(i), f"Genre {i}") for i in range(60)
+    ])
+    result = server.search_curated("", source=source)
+    assert len(result["categories"]) == 50 and result["limited"]
+
+    def fail(*a, **k):
+        raise server.MAError("temporary")
+
+    monkeypatch.setattr(server.client, "command", fail)
+    result = server.search_curated("", source=source)
+    assert result["status"] == "request_failed" and not result["items"]
