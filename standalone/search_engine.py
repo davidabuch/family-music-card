@@ -87,14 +87,20 @@ def _recording_key(item: dict[str, Any], kind: str) -> tuple[Any, ...] | None:
             return None
     elif not re.fullmatch(r"[0-9]{8,14}", identity):
         return None
-    # Keep unknown explicitness separate from known clean/explicit recordings.
-    return identity, title, artists, _credit_name(item["version"]), item.get("explicit")
+    return identity, title, artists, _credit_name(item["version"])
 
 
 def _consolidate(items: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     """Keep all exact playback URIs; never deduplicate solely by title or duration."""
     if kind not in ("tracks", "albums"):
         return items
+    # Apple Music omits contentRating for some recordings. Unknown is not
+    # proof of clean or explicit. Permit unknown + false only for an otherwise
+    # strong identity with no known explicit copy in the candidate set.
+    explicit_keys = {
+        key for item in items if item.get("explicit") is True
+        if (key := _recording_key(item, kind)) is not None
+    }
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     output: list[dict[str, Any]] = []
     for item in items:
@@ -102,7 +108,11 @@ def _consolidate(items: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]
         if key is None:
             output.append(item)
             continue
-        candidates = groups.setdefault(key, [])
+        rating = item.get("explicit")
+        # Never infer a rating for a source or merge a known rating conflict.
+        if rating is None and key not in explicit_keys:
+            rating = False
+        candidates = groups.setdefault((*key, rating), [])
         match = None
         for candidate in candidates:
             sources = candidate.get("search_sources", [candidate])
