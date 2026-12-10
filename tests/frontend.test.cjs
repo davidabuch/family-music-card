@@ -638,3 +638,15 @@ test('personalization only reorders equal relevant groups and never moves Top Re
   assert.equal(run('tieItems[1].uri'),"spotify://track/a");
   assert.equal(run('personalizeSearchItems(tieItems,"artists","",pref)===tieItems'),true);
 });
+
+
+test('search availability describes evidence without claiming successful playback', () => {
+  const {run} = standalone();
+  assert.equal(run(`searchAvailabilityLabel({uri:"library://album/2066",search_availability:"reported_available"})`),"Playback unverified");
+  assert.equal(run(`searchAvailabilityLabel({uri:"spotify://track/1",search_availability:"reported_unavailable"})`),"Marked unavailable");
+  assert.equal(run(`searchAvailabilityLabel({uri:"spotify://track/1",search_availability:"reported_available"})`),"");
+  const markup = run(`searchItemMarkup({uri:"library://album/2066",name:"Saved Album",search_availability:"reported_available"})`);
+  assert.match(markup,/Playback unverified/);
+  assert.match(markup,/library:\/\/album\/2066/);
+});
+

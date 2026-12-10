@@ -185,6 +185,17 @@ def _consolidate(items: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]
             if "search_sources" not in match:
                 match["search_sources"] = [dict(match)]
             match["search_sources"].append(dict(item))
+    # Prefer a source with stronger reported availability within a verified
+    # recording group only. Do not hide or mutate the other source URIs.
+    quality = {"reported_available": 2, "unknown": 1, "reported_unavailable": 0}
+    for index, item in enumerate(output):
+        sources = item.get("search_sources")
+        if not sources:
+            continue
+        best = max(sources, key=lambda source: quality.get(
+            source.get("search_availability", "unknown"), 1
+        ))
+        output[index] = {**best, "search_sources": sources}
     return output
 
 

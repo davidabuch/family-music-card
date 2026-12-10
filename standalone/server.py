@@ -1015,9 +1015,34 @@ def search(query: str, provider: str = "all", limit: int = 40,
     }
 
 
+def _search_availability(item: dict[str, Any]) -> str:
+    """Report mapping evidence, not a guarantee that playback will succeed."""
+    uri = item.get("uri")
+    mappings = [m for m in item.get("provider_mappings") or [] if isinstance(m, dict)]
+    if not isinstance(uri, str) or "://" not in uri:
+        return "unknown"
+    provider, path = uri.split("://", 1)
+    if provider != "library":
+        if "/" not in path:
+            return "unknown"
+        item_id = path.split("/", 1)[1]
+        mappings = [
+            m for m in mappings
+            if m.get("item_id") == item_id
+            and (m.get("provider_instance") == provider
+                 or ("--" not in provider and m.get("provider_domain") == provider))
+        ]
+    if any(m.get("available") is True for m in mappings):
+        return "reported_available"
+    if mappings and all(m.get("available") is False for m in mappings):
+        return "reported_unavailable"
+    return "unknown"
+
+
 def _normalize_search_item(item: dict[str, Any]) -> dict[str, Any]:
-    """Retain recording identity only for the new search path, not favorites."""
+    """Retain search-only evidence; do not modify favorites or playback."""
     normalized = normalize_item(item)
+    normalized["search_availability"] = _search_availability(item)
     if isinstance(item.get("version"), str):
         normalized["version"] = item["version"]
     normalized["external_ids"] = [
@@ -1106,6 +1131,7 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
                     scoped["uri"] = f"{instance}://{kind[:-1]}/{item_id}"
                     scoped["providers"] = [domain or instance.split("--")[0]]
                     scoped["provider_instances"] = [instance]
+                    scoped["search_availability"] = "reported_available"
                     scoped.pop("favorite", None)
                     result[kind].append(scoped)
         return result

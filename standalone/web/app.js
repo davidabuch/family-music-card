@@ -1002,20 +1002,30 @@ function openSearchArtist(artist) {
   runSearch();
 }
 
+function searchAvailabilityLabel(item) {
+  if (item?.search_availability === "reported_unavailable") return "Marked unavailable";
+  if (String(item?.uri || "").startsWith("library://") ||
+      item?.search_availability === "unknown") return "Playback unverified";
+  return "";
+}
+
 function searchSourceLabel(item) {
   const scheme = String(item?.uri || "").split("://")[0];
   const provider = scheme.split("--")[0];
   const label = {apple_music: "Apple Music", spotify: "Spotify", library: "Library"}[provider]
     || "Source";
   const album = item?.album?.name;
-  return [label, album].filter(Boolean).join(" · ");
+  return [label, album, searchAvailabilityLabel(item)].filter(Boolean).join(" · ");
 }
 
 function searchItemMarkup(item, row = false) {
   const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
   const version = item.version ? '<div class="search-edition">' +
     escapeHtml(item.version) + '</div>' : "";
-  if (!sources.length && !version) return itemMarkup(item, row);
+  const status = searchAvailabilityLabel(item);
+  const availability = status ? '<div class="search-edition">' +
+    escapeHtml(status) + '</div>' : "";
+  if (!sources.length && !version && !availability) return itemMarkup(item, row);
   const options = sources.length > 1
     ? '<details class="search-sources"><summary>' + sources.length +
       ' matching sources</summary>' + sources.map((source) =>
@@ -1023,7 +1033,8 @@ function searchItemMarkup(item, row = false) {
         escapeHtml(source.uri) + '">' + escapeHtml(searchSourceLabel(source)) +
         '</button>').join("") + '</details>'
     : "";
-  return '<div class="search-result">' + itemMarkup(item, row) + version + options + '</div>';
+  return '<div class="search-result">' + itemMarkup(item, row) + version +
+    availability + options + '</div>';
 }
 
 function searchSection(title, kind, items, row = false) {
