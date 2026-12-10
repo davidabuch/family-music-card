@@ -41,3 +41,8 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   transpositions, ambiguity/short-query rejection, exact-match protection, no
   extra provider search solely for correction, and explicit suggestion selection.
   No claim of full typo coverage until the benchmark passes.
+
+- Personalization opt-in, reset/off clears, bounded exact URI signals, no
+  shared queue history attribution, no cross-profile reuse, no additional
+  provider searches. Server Top Result and relevance tiers unchanged. No
+  claim of actual listening from a play-command acceptance.
