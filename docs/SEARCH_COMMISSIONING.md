@@ -262,3 +262,9 @@ PR #136 main 2a7ae9d95cc6b6a37a3b291d54cbf2945318f7bc; PR CI 48581303601 and mai
 
 ## 0.2.86 candidate
 Bounded native similar-track discovery through existing authenticated backend. Direct MA websocket requires authentication; live endpoint compatibility and recommendations remain unverified. No credential changes or playback.
+
+## 0.2.86 release and live verification
+PR #137 exact head 8bc426c492b84196680e34638d2f3fb37f2ace4a CI 48589340628 success; squash main 735149bce509256968822c9c57d9082204d8e74b CI 48589801737 success. Seven changed application and regression file blobs match. Supervisor and /api/info, /api/health, app.js, index asset reference and service-worker.js all 0.2.86; 19 players. No active playback; paused room preserved. Native Spotify Here Comes The Sun 25 same-source recommendations. Apple In My Life, Here Comes the Sun, Hey Jude, and All You Need Is Love (shared-library seed with explicit source) each returned one accepted recommendation; cause of limited breadth unverified. Foreign account and unlinked catalog requests rejected. No playback or credential changes. Actual iPhone and physical playback NOT RUN. Evidence also recorded in PR #137 comment 7592477719.
+
+## 0.2.87 candidate
+Generalize explicit discovery to exact related artists using documented Apple native similar_artists API. Spotify unsupported, no substitution. Existing song discovery contract preserved. Native installed API and real artist results pending; no new credentials or playback stimulus.
