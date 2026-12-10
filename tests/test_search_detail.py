@@ -408,14 +408,10 @@ def test_era_filters_reported_album_years_without_guessing_or_playing(monkeypatc
         item("album", "g", year=1978, album_type="album", version="Single"),
         item("album", "h", year=1976, album_type="unknown"),
         item("album", "i", year=1976, album_type="album", version="Expanded"),
-        item("album", "j", year=1976, album_type="album", provider=ALEXIS),
+        item("album", "j", ALEXIS, year=1976, album_type="album"),
         item("album", "k", year=0, album_type="album"),
         item("album", "l", year=True, album_type="album"),
-    ]
-    # Override mappings to simulate an unrelated account, rather than
-    # assuming that a matching title proves a native catalog relationship.
-    albums[9]["provider_mappings"] = [
-        {"provider_instance": ALEXIS, "item_id": "j", "available": True}
+        item("album", "m", year=1977, album_type="soundtrack"),
     ]
     calls = []
 
@@ -426,11 +422,11 @@ def test_era_filters_reported_album_years_without_guessing_or_playing(monkeypatc
     monkeypatch.setattr(server.client, "command", command)
     data = server.search_detail(f"{APPLE}://artist/1", "david", "apple", era="1970-1979")
     assert [a["uri"] for a in data["albums"]] == [
-        f"{APPLE}://album/{i}" for i in ("a", "b", "c", "i")
+        f"{APPLE}://album/{i}" for i in ("a", "b", "c", "i", "m")
     ]
     assert data["era"] == {
-        "from": 1970, "to": 1979, "scanned": 11, "unknown_year": 3,
-        "outside_era": 1, "other_release": 3, "matched": 4,
+        "from": 1970, "to": 1979, "scanned": 12, "unknown_year": 3,
+        "outside_era": 1, "other_release": 3, "matched": 5,
     }
     assert data["section_states"] == {"albums": "limited"}
     assert not data["top_tracks"]
