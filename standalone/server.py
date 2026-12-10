@@ -24,8 +24,10 @@ from typing import Any
 from xml.etree import ElementTree
 
 try:
+    from standalone.search_engine import enhanced_search
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
+    from search_engine import enhanced_search
     from temporary_groups import Observation, TemporaryGroups
 
 ROOT = Path(__file__).resolve().parent
@@ -1010,6 +1012,15 @@ def search(query: str, provider: str = "all", limit: int = 40,
     }
 
 
+def search_v2(query: str, provider: str = "all", limit: int = 40,
+              profile: str = "all") -> dict[str, Any]:
+    """Opt-in ranking over the existing account-scoped search boundary."""
+    return enhanced_search(
+        query, lambda term: search(term, provider, limit, profile), limit,
+        (MAError, TimeoutError),
+    )
+
+
 def resolve_sonos_artwork(players: list[dict[str, Any]]) -> None:
     """Replace inaccessible Sonos /getaa artwork with MA-searchable track art.
 
@@ -1341,7 +1352,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"error": "q is required"}, HTTPStatus.BAD_REQUEST)
                     return
                 profile = query.get("profile", ["all"])[0]
-                self._send_json(search(term, provider, profile=profile))
+                engine = query.get("engine", ["legacy"])[0]
+                if engine == "2":
+                    self._send_json(search_v2(term, provider, profile=profile))
+                elif engine == "legacy":
+                    self._send_json(search(term, provider, profile=profile))
+                else:
+                    self._send_json({"error": "Unknown search engine"}, HTTPStatus.BAD_REQUEST)
                 return
             self._serve_static(path)
         except (MAError, ValueError, json.JSONDecodeError) as err:

@@ -482,3 +482,11 @@ test('Whole House shows active permanent MA group once instead of duplicate Sono
   assert.equal(run('wholeHouseSessions().active[0].id'), 'syncgroup_main');
   assert.equal(run('wholeHouseSessions().idle.length'), 0);
 });
+
+test('standalone search artist matching is insensitive to articles and accents', () => {
+  const {run} = standalone();
+  assert.equal(run("searchArtistKey('The Eagles')"), run("searchArtistKey('Eagles')"));
+  assert.equal(run("searchArtistKey('Beyoncé')"), run("searchArtistKey('Beyonce')"));
+  assert.notEqual(run("searchArtistKey('Eagles')"), run("searchArtistKey('Eagles of Death Metal')"));
+  assert.equal(run("state.searchType"), "all");
+});
