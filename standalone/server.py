@@ -1172,7 +1172,7 @@ def _filter_era_albums(result: dict[str, Any], era: tuple[int, int]) -> None:
     stats = {"from": start, "to": end, "scanned": len(entries), "unknown_year": 0,
              "outside_era": 0, "other_release": 0, "matched": 0}
     for entry in entries:
-        if (entry.get("album_type") not in ("album", "compilation", "live")
+        if (entry.get("album_type") not in ("album", "compilation", "live", "soundtrack")
                 or str(entry.get("version", "")).strip().casefold() in ("single", "ep")):
             stats["other_release"] += 1
             continue
