@@ -36,3 +36,8 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   streaming fallback on typing. No stale rendering or preview overwriting
   completed full results; label partial coverage and retain preview on failure.
   Measure preview time separately from full catalog time.
+
+- Correction: corroborated single-edit artist and combined artist/title cases,
+  transpositions, ambiguity/short-query rejection, exact-match protection, no
+  extra provider search solely for correction, and explicit suggestion selection.
+  No claim of full typo coverage until the benchmark passes.

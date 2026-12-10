@@ -1,3 +1,12 @@
+## 0.2.77 — Candidate-backed query correction
+
+- Recognize a single insertion, deletion, substitution or adjacent transposition.
+- Promote corroborated artist matches and unambiguous artist/title combinations
+  from retrieved candidates, not speculative upstream requests.
+- Label likely matches; explicitly select a suggestion to submit corrected text.
+- Preserve exact artist/recording hits, conflicting identities, source choices,
+  and exact playlist results. Suppress URI typeahead.
+
 ## 0.2.76 — Progressive library search commissioning
 
 - Debounced library previews after three characters, with full catalog search
