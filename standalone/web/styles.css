@@ -165,3 +165,35 @@
 .catalog-progress{padding:4px 4px 8px;font-size:12px;color:#c9c2bf;display:grid;gap:5px}.catalog-progress>strong{font-size:13px;color:#e6e0de}.catalog-progress>div{display:flex;gap:4px 9px;flex-wrap:wrap}.catalog-source-state{overflow-wrap:anywhere}
 
 .search-section-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px}.search-section-heading h3{margin:0!important}.search-see-all{flex-shrink:0;border:0;background:transparent;color:#ff7893;font-size:13px;font-weight:700;padding:8px 4px;cursor:pointer;border-radius:8px;min-height:32px}.search-see-all:focus-visible{outline:2px solid #fff}
+
+/* Search text clear and browse-before-play detail. Keep the input's width,
+   iOS keyboard behavior and the compact result layout intact. */
+#searchView .search-field{flex:1;min-width:0;position:relative;display:flex}
+#searchView .search-field #searchInput{width:100%;padding-right:34px}
+#searchInput::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+#searchView .search-field #clearSearch{position:absolute;right:3px;top:3px;width:38px;height:38px;border:0;padding:0;background:transparent;color:#a9a29f;font-size:24px;line-height:1;border-radius:50%;display:grid;place-items:center}
+#searchView #clearSearch[hidden],#searchDetail[hidden]{display:none!important}
+#searchView.detail-open>.searchbar,#searchView.detail-open>#searchScroll{display:none}
+.search-detail{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 3px calc(16px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+.search-detail .detail-nav{position:sticky;top:0;z-index:1;background:#0d0b0a;padding:4px 0 9px;margin:0 0 12px;border-bottom:1px solid #ffffff16;justify-content:space-between}
+.detail-nav button{border:0;background:transparent;color:#ff7893;min-height:44px;padding:4px 6px;font-size:17px;font-weight:700}
+.detail-nav span{font-size:13px;color:#bcb4b1}
+.detail-hero{display:grid;grid-template-columns:minmax(0,112px) minmax(0,1fr);align-items:center;gap:14px}
+.detail-art{aspect-ratio:1;display:grid;place-items:center;border-radius:12px;background:#25221f;overflow:hidden;color:#777;font-size:32px}
+.detail-art img{width:100%;height:100%;object-fit:cover}
+.detail-heading h2{font-size:21px;line-height:1.15;overflow-wrap:anywhere;margin:0 0 5px}
+.detail-heading p,.detail-destination,.detail-notice{font-size:12px;color:#bcb4b1;line-height:1.4;margin:5px 0;overflow-wrap:anywhere}
+.detail-selected-song{color:#ff9db0!important}
+.detail-destination{margin:14px 0 8px}
+.detail-actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px}
+.detail-play,#retrySearchDetail{flex:1;min-height:44px;padding:10px;border:0;border-radius:12px;color:#fff;background:#ff375f;font-weight:700;font-size:14px;position:relative}
+.detail-play.secondary{background:#ffffff16;color:#fff}
+.detail-track{position:relative;width:100%;display:grid;grid-template-columns:24px minmax(0,1fr) auto 20px;gap:10px;align-items:center;min-height:52px;border:0;border-bottom:1px solid #ffffff12;background:transparent;color:#fff;text-align:left;padding:8px 5px}
+.detail-track.selected{color:#ff9db0;background:#ff375f16;border-radius:8px}
+.detail-number,.detail-duration{color:#a49d99;font-size:12px;font-variant-numeric:tabular-nums}
+.detail-track-copy{min-width:0;display:grid;gap:3px}
+.detail-track-copy strong{font-size:14px;overflow-wrap:anywhere}
+.detail-track-copy small{font-size:11px;color:#bcb4b1}
+.detail-track-play{font-size:12px;color:#d4cbc7}
+.search-detail h3,.search-detail h4{font-size:14px;margin:16px 0 6px}
+#retrySearchDetail{display:block;margin:10px auto}

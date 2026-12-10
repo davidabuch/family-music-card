@@ -1172,14 +1172,12 @@ def search_detail(uri: str, profile: str = "all", provider: str = "all",
         # the album identity. Never perform a title search to guess an edition.
         try:
             if source == "library":
+                hints = {m.get("provider_instance") for m in
+                         raw_album.get("provider_mappings") or []
+                         if isinstance(m, dict) and m.get("provider_instance")}
                 album_source, _, album_id = _detail_route(
                     raw_album.get("uri", ""), profile, provider,
-                    next(iter({m.get("provider_instance") for m in
-                               raw_album.get("provider_mappings") or []
-                               if isinstance(m, dict) and m.get("provider_instance")}), "")
-                    if len({m.get("provider_instance") for m in
-                            raw_album.get("provider_mappings") or []
-                            if isinstance(m, dict) and m.get("provider_instance")}) == 1 else "",
+                    next(iter(hints)) if len(hints) == 1 else "",
                 )
             else:
                 ids = {m["item_id"] for m in _detail_mappings(raw_album, source)}
