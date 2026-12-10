@@ -985,7 +985,7 @@ def test_wider_catalog_deadline_stops_new_reads(monkeypatch):
     server._search_curated_catalog(result, APPLE, "relaxing jazz for dinner", 0)
     assert result["status"] == "limited"
     assert [s["status"] for s in result["catalog"]["sections"]] == [
-        "skipped_budget", "skipped_budget", "skipped_budget",
+        "skipped_budget", "skipped_budget",
     ]
 
 PLAN_QUERY = "mellow acoustic rock from the 1970s, similar to Eagles"
@@ -1225,7 +1225,7 @@ def test_compound_native_catalog_preserves_partial_result_and_budget(monkeypatch
     server._plan_catalog_albums(result, APPLE, 0)
     assert result["status"] == "limited" and not result["items"]
     assert [s["status"] for s in result["catalog"]["sections"]] == [
-        "skipped_budget", "skipped_budget",
+        "skipped_budget", "skipped_budget", "skipped_budget",
     ]
 
 
