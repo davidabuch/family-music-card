@@ -760,3 +760,126 @@ def test_curated_multi_facet_ranking_reuses_one_category_read(monkeypatch):
         {"kind": "occasion", "value": "dinner"},
     ]
     assert len(calls) == 2
+
+def test_combined_curated_uses_complementary_categories_and_exact_uri_identity(monkeypatch):
+    source = next(x for x in server.FAVORITE_ACCOUNT_INSTANCES["david"]
+                  if x.startswith("spotify--"))
+    calls = []
+
+    def command(name, **args):
+        path = args["path"]
+        calls.append((name, path))
+        if path == f"{source}://categories":
+            return [_curated_category(source, "jazz", "Jazz"),
+                    _curated_category(source, "vocal", "Vocal Jazz"),
+                    _curated_category(source, "chill", "Chill"),
+                    _curated_category(source, "dinner", "Dinner"),
+                    _curated_category(source, "rock", "Rock")]
+        if path.endswith("/jazz"):
+            return [item("playlist", "shared", source, name="Dinner Jazz"),
+                    item("playlist", "different", source, name="Dinner Jazz"),
+                    item("playlist", "jazz", source, name="Jazz Classics")]
+        if path.endswith("/chill"):
+            return [item("playlist", "shared", source, name="Changed title"),
+                    item("playlist", "chill", source, name="Mellow Music"),
+                    item("playlist", "foreign", ALEXIS, name="Relaxing Jazz Dinner")]
+        if path.endswith("/dinner"):
+            return [item("playlist", "dinner", source, name="Dinner Music")]
+        pytest.fail(f"Unexpected provider call {path}")
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_curated("relaxing jazz for dinner", "david",
+                                   source=source, combine=True)
+    assert result["combine_requested"] is True
+    assert result["selected"] is None
+    assert result["status"] == "limited"  # rejected foreign item
+    assert [c["id"] for c in result["combined"]["sections"]] == ["jazz", "dinner", "chill"]
+    assert len(calls) == 4
+    assert all(name == "music/browse" and path.startswith(source + "://")
+               for name, path in calls)
+    assert result["combined"]["unique_count"] == 5
+    assert result["combined"]["returned_count"] == 5
+    first = result["items"][0]
+    assert first["uri"] == f"{source}://playlist/shared"
+    assert first["name"] == "Dinner Jazz"
+    assert first["curated_categories"] == [
+        {"id": "jazz", "name": "Jazz"}, {"id": "chill", "name": "Chill"},
+    ]
+    assert first["context_evidence"]["missing"] == []
+    mood = next(m for m in first["context_evidence"]["matched"] if m["kind"] == "mood")
+    assert mood["origin"] == "category" and mood["category_id"] == "chill"
+    assert len([x for x in result["items"] if x["name"] == "Dinner Jazz"]) == 2
+
+
+def test_combined_curated_partial_failure_and_no_unsupported_fanout(monkeypatch):
+    source = next(x for x in server.FAVORITE_ACCOUNT_INSTANCES["david"]
+                  if x.startswith("spotify--"))
+    calls = []
+
+    def command(name, **args):
+        path = args["path"]
+        calls.append(path)
+        if path.endswith("://categories"):
+            return [_curated_category(source, "jazz", "Jazz"),
+                    _curated_category(source, "chill", "Chill")]
+        if path.endswith("/chill"):
+            raise server.MAError("temporary")
+        return [item("playlist", "1", source, name="Jazz Classics")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_curated("relaxing jazz for dinner", "david",
+                                   source=source, combine=True)
+    assert result["status"] == "limited" and len(result["items"]) == 1
+    assert result["combined"]["sections"][1]["status"] == "request_failed"
+    assert len(calls) == 3
+    for query in ("no jazz", "jazz from 1970s", "music for bedtime"):
+        calls.clear()
+        result = server.search_curated(query, "david", source=source, combine=True)
+        assert result["combined"] is None and len(calls) == 1
+    calls.clear()
+    for kwargs in ({"source": ALEXIS}, {"source": APPLE}, {"source": source, "category": "jazz"},
+                   {"source": source, "mode": "categories"}, {}):
+        with pytest.raises(ValueError):
+            server.search_curated("jazz", "david", combine=True, **kwargs)
+    assert not calls
+
+
+def test_combined_curated_deadline_preserves_explicit_skipped_status(monkeypatch):
+    source = next(x for x in server.FAVORITE_ACCOUNT_INSTANCES["david"]
+                  if x.startswith("spotify--"))
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("Expired budget must not dispatch"))
+    result = {"categories": [{"id": "jazz", "name": "Jazz", "context_evidence": {
+        "matched": [{"kind": "genre"}]}}],
+        "semantic": server.interpret_context("jazz"), "limited": False, "items": []}
+    server._combine_curated_categories(result, source, f"{source}://categories",
+                                       "jazz", deadline=0)
+    assert result["status"] == "limited"
+    assert result["combined"]["sections"] == [
+        {"id": "jazz", "name": "Jazz", "status": "skipped_budget", "count": 0},
+    ]
+
+
+def test_combined_curated_caps_after_unique_evidence_ranking(monkeypatch):
+    source = next(x for x in server.FAVORITE_ACCOUNT_INSTANCES["david"]
+                  if x.startswith("spotify--"))
+
+    def command(name, **args):
+        path = args["path"]
+        if path.endswith("://categories"):
+            return [_curated_category(source, "jazz", "Jazz"),
+                    _curated_category(source, "chill", "Chill"),
+                    _curated_category(source, "dinner", "Dinner")]
+        prefix = path.rsplit("/", 1)[-1]
+        return [item("playlist", f"{prefix}-{i}", source,
+                     name="Relaxing Jazz Dinner" if i == 49 and prefix == "chill"
+                     else "Native playlist") for i in range(50)]
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_curated("relaxing jazz for dinner", "david",
+                                   source=source, combine=True)
+    assert result["combined"]["unique_count"] == 150
+    assert result["combined"]["returned_count"] == 100
+    assert result["status"] == "limited"
+    assert result["items"][0]["name"] == "Relaxing Jazz Dinner"
+    assert len({x["uri"] for x in result["items"]}) == 100
