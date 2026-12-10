@@ -1,3 +1,10 @@
+## 0.2.89 — Artist albums by release year
+
+- Recognize explicit artist album queries for a year or decade.
+- Choose a verified artist and scoped catalog, then retrieve matching album releases only.
+- Retain separate editions and show unknown-year and other-release exclusions; no original-recording date inference.
+- Preserve the release period and source through nested browsing and source switching. Literal and classic search remain available.
+
 ## 0.2.88 — Conversational similarity search
 
 - Understand explicit requests such as Artists like the Eagles and Songs similar to Hotel California.
