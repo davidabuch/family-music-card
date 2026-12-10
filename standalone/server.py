@@ -1725,7 +1725,9 @@ class Handler(BaseHTTPRequestHandler):
         return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
 
     def do_GET(self) -> None:  # noqa: N802
-        is_search = urllib.parse.urlsplit(self.path).path in ("/api/search", "/api/search-stream", "/api/search-detail")
+        is_search = urllib.parse.urlsplit(self.path).path in (
+            "/api/search", "/api/search-stream", "/api/search-detail"
+        )
         if is_search and not SEARCH_REQUEST_SLOTS.acquire(timeout=0.25):
             self._send_json({"error": "Search is busy; try again shortly"},
                             HTTPStatus.SERVICE_UNAVAILABLE)
