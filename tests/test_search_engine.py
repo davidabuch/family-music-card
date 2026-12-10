@@ -1,6 +1,17 @@
 """Deterministic search foundation regressions, using the production gateway."""
-from standalone import server
-from standalone.search_engine import canonical, enhanced_search, rank
+import importlib.util
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "standalone"))
+spec = importlib.util.spec_from_file_location("search_test_server", ROOT / "standalone/server.py")
+assert spec and spec.loader
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+canonical = server.enhanced_search.__globals__["canonical"]
+rank = server.enhanced_search.__globals__["rank"]
+enhanced_search = server.enhanced_search
 
 
 def media(uri, name, artist=None):
