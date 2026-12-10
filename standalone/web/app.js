@@ -1917,17 +1917,18 @@ function showCuratedResults(data,intent) {
 }
 
 async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false) {
+  const key=searchScopeKey();
   const prior=state.searchResults?.curated_mode&&state.searchResults.query===intent.seed&&
-    state.searchResults.mode===intent.mode?state.searchResults:null;
+    state.searchResults.mode===intent.mode&&state.searchResults.curated_scope_key===key
+    ?state.searchResults:null;
   cancelSearch();
   syncClearSearch();
-  const loading={curated_mode:true,query:intent.seed,mode:intent.mode,status:"loading",
+  const loading={curated_mode:true,curated_scope_key:key,query:intent.seed,mode:intent.mode,status:"loading",
     sources:prior?.sources||[],source:prior?.sources?.find(s=>s.id===sourceId)||null,
     categories:sourceId===prior?.source?.id?prior.categories||[]:[],
     selected:prior?.categories?.find(c=>c.id===categoryId)||null,items:[]};
   const controller=new AbortController();
   const id=state.searchRequestId;
-  const key=searchScopeKey();
   state.searchController=controller;
   state.searchFullKey=key;
   const current=()=>id===state.searchRequestId&&!controller.signal.aborted&&
@@ -1946,7 +1947,7 @@ async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false
       (categoryId&&data.status!=="request_failed"&&data.selected?.id!==categoryId)||
       data.items.some(item=>!sourceId||!String(item.uri).startsWith(sourceId+"://playlist/")))
       throw new Error("Provider discovery response unavailable");
-    show({...data,curated_mode:true});
+    show({...data,curated_mode:true,curated_scope_key:key});
   }catch(error){
     if(current())show({...loading,status:"request_failed"});
   }finally{
