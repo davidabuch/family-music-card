@@ -1,3 +1,10 @@
+## 0.2.88 — Conversational similarity search
+
+- Understand explicit requests such as Artists like the Eagles and Songs similar to Hotel California.
+- Use existing catalog results to choose an exact seed, then open its native related-music discovery.
+- Keep the original query, family and service filters; require explicit source choice for shared seeds.
+- Offer literal search instead; classic search is unchanged. No discovery playback.
+
 ## 0.2.87 — Related artists
 
 - Explore native similar artists from the visible Apple Music catalog selection.

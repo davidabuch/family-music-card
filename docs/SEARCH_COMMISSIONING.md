@@ -268,3 +268,9 @@ PR #137 exact head 8bc426c492b84196680e34638d2f3fb37f2ace4a CI 48589340628 succe
 
 ## 0.2.87 candidate
 Generalize explicit discovery to exact related artists using documented Apple native similar_artists API. Spotify unsupported, no substitution. Existing song discovery contract preserved. Native installed API and real artist results pending; no new credentials or playback stimulus.
+
+## 0.2.87 release
+PR #138 exact corrected head df01d6671694ad330bc71205cc40e14259124bfc CI 48591540378 green; main 870715b38d4c10fa40771bb27cd3b9fd207bda88 CI 48591923730 green. App and test blobs matched. Supervisor, health/info, frontend assets and worker 0.2.87, 19 players. Apple Beatles 10 similar artists, shared explicit Apple source same 10, Spotify unsupported without fallback. Beach Boys 98 albums, 10 top tracks, 10 related artists. Spotify track discovery retained 25. Paused room preserved; no playback. PR #138 comment 7592752968 records live evidence. Actual iPhone NOT RUN.
+
+## 0.2.88 candidate
+Narrow conversational relation grammar, original input and literal fallback, seed-only catalog retrieval, explicit seed and source selection, automatic read-only discovery after verified selection. Node and WebKit regression tests. CI, deploy and live path verification pending.

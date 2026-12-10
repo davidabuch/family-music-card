@@ -846,3 +846,99 @@ test('source hint refuses ambiguous domain mappings', () => {
   assert.equal(run('detailSourceHint({uri:"apple_music://album/1",provider_instances:["apple_music--qpuX24cG"]})'),"apple_music--qpuX24cG");
   assert.equal(run('detailSourceHint({uri:"apple_music://album/1",provider_instances:["apple_music--qpuX24cG","apple_music--ydAVUe7w"]})'),"");
 });
+
+test('relation intent recognizes explicit artist/song patterns only', () => {
+  const {run} = standalone();
+  const cases = [
+    ["Artists like the Eagles","artists","the Eagles"],
+    ["Show me artists similar to Fleetwood Mac","artists","Fleetwood Mac"],
+    ["Find bands like The Who","artists","The Who"],
+    ["similar artists to Beyoncé","artists","Beyoncé"],
+    ["songs like Hotel California","tracks","Hotel California"],
+    ["Songs similar to Here Comes the Sun","tracks","Here Comes the Sun"],
+    ["recommend me tracks like Dreams","tracks","Dreams"],
+    ["similar songs to A & B","tracks","A & B"],
+    ["artists like","artists",""],
+    ["songs similar to","tracks",""],
+  ];
+  for(const [query,kind,seed] of cases) {
+    const result = run("parseRelationIntent("+JSON.stringify(query)+")");
+    assert.equal(result.kind,kind,query);
+    assert.equal(result.seed,seed,query);
+  }
+  for(const query of ["Eagles","Songs for a New World","I Like It","music like Eagles",
+      "Beatles songs from the 1960s","relaxing acoustic rock","https://open.spotify.com/track/1",
+      "artists like "+"x".repeat(161)]) {
+    assert.equal(run("parseRelationIntent("+JSON.stringify(query)+")"),null,query);
+  }
+});
+
+test('relation seed lookup preserves literal input, profile, service and classic rollback', async () => {
+  const {run} = standalone();
+  run(`state.view="search";state.searchProfile="david";state.provider="apple";
+    $("#searchInput").value="Songs like Hotel California";
+    state.calls=[];state.rendered=[];
+    showRelationSeeds=()=>{};
+    showSearchResults=()=>state.rendered.push(state.searchResults);
+    api=async path=>{state.calls.push(path);return {tracks:[{name:"Hotel California"}]}};
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.calls.length'),2);
+  assert.ok(run('state.calls.every(p=>p.includes("q=Hotel%20California&provider=apple&profile=david&engine=2"))'));
+  assert.equal(run('$("#searchInput").value'),"Songs like Hotel California");
+  assert.equal(run('state.searchType'),"all");
+  run('state.literalSearchQuery=$("#searchInput").value;state.calls=[]');
+  await run('runSearch()');
+  assert.ok(run('state.calls.every(p=>p.includes("q=Songs%20like%20Hotel%20California"))'));
+  run('state.searchEngine="legacy";state.literalSearchQuery=null;state.calls=[]');
+  await run('runSearch()');
+  assert.equal(run('state.calls.length'),1);
+  assert.ok(run('state.calls[0].includes("q=Songs%20like%20Hotel%20California")'));
+});
+
+test('incomplete relation is not dispatched, and correction preserves relation intent', async () => {
+  const {run} = standalone();
+  run(`$("#searchInput").value="artists like";state.calls=0;
+    showRelationSeeds=(data,intent)=>state.lastIntent=intent;
+    api=async()=>{state.calls++;return {}};
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.calls'),0);
+  assert.equal(run('state.lastIntent.seed'),"");
+  run(`$("#searchInput").value="Artists like Beatls";
+    state.searchResults={suggested_query:"Beatles"};
+    syncSearchType=()=>{};runSearch=()=>state.calls++;
+    applySearchCorrection(state.searchResults);
+  `);
+  assert.equal(run('$("#searchInput").value'),"Artists like Beatles");
+  assert.equal(run('state.calls'),1);
+});
+
+test('relation seed selection uses verified shared anchor and never auto-plays', async () => {
+  const {run} = stateUI();
+  run(`state.view="search";$("#searchInput").value="Artists like Eagles";
+    renderSearchDetail=()=>{};
+    globalThis.URLSearchParams=class {constructor(values){state.detailParams=values}toString(){return "fixture"}};
+    api=async()=>({selected:{uri:"library://artist/1"},catalog:{uri:"apple_music--fixture://artist/1"}});
+    state.playCalls=0;playItem=()=>state.playCalls++;
+    loadDiscovery=async(context,catalog)=>{state.discoverySeed=context.discoverySeedUri;state.discoveryCatalog=catalog};
+  `);
+  await run('openSearchDetail({uri:"library://artist/1",name:"Eagles"},"artists",{discover:true})');
+  assert.equal(run('state.discoverySeed'),"library://artist/1");
+  assert.equal(run('state.discoveryCatalog'),"");
+  assert.equal(run('state.playCalls'),0);
+});
+
+test('relation scope changes reject late seed responses', async () => {
+  const {run} = standalone();
+  run(`state.view="search";$("#searchInput").value="Artists like Eagles";
+    showRelationSeeds=()=>{};state.rendered=[];showSearchResults=()=>state.rendered.push(state.searchResults);
+    api=async path=>path.includes("stage=library")?{artists:[]}:
+      new Promise(resolve=>{state.finishSeed=resolve});
+  `);
+  const pending=run('runSearch()');
+  await Promise.resolve();
+  run('state.searchProfile="david";state.finishSeed({artists:[{name:"Old scope"}]})');
+  await pending;
+  assert.ok(run('state.rendered.every(x=>!x.artists.some(a=>a.name==="Old scope"))'));
+});
