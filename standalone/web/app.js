@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.98";
+const APP_VERSION = "0.2.99";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1207,8 +1207,11 @@ function planEvidenceMarkup(item) {
   const matched=evidence.matched.map(m=>String(m.value)+" ("+
     (origins[m.origin]||"evidence")+": "+String(m.phrase)+")");
   const missing=evidence.missing.map(m=>String(m.value));
+  const supporting=Array.isArray(evidence.supporting)?evidence.supporting.filter(m=>m.kind==="genre_family")
+    .map(m=>"Broader "+(origins[m.origin]||"genre")+" label: "+String(m.phrase)):[];
   return '<div class="search-edition plan-evidence">'+escapeHtml(
     (matched.length?"Evidence: "+matched.join(" · "):"No matching evidence")+
+    (supporting.length?". "+supporting.join(" · "):"")+
     (missing.length?". Unconfirmed: "+missing.join(", "):""))+'</div>'+
     (Array.isArray(item.related_artists)&&item.related_artists.length
       ?'<div class="search-edition">Album listing: '+escapeHtml(item.related_artists.map(a=>a.name).join(" · "))+'</div>':"");
@@ -1223,7 +1226,8 @@ function searchItemMarkup(item, row = false, showSource = false) {
   const availability = status ? '<div class="search-edition">' +
     escapeHtml(status) + '</div>' : "";
   const sourceLabel = showSource ? '<div class="search-edition">' + escapeHtml(searchSourceLabel(item)) + '</div>' : "";
-  const contextEvidence=contextEvidenceMarkup(item)+planEvidenceMarkup(item);
+  const contextEvidence=contextEvidenceMarkup(item)+planEvidenceMarkup(item)+
+    (item.seed_library_mapping===true?'<div class="search-edition">Linked in shared library</div>':"");
   if (!sources.length && !version && !availability && !sourceLabel && !contextEvidence) return itemMarkup(item, row);
   const options = sources.length > 1
     ? '<details class="search-sources"><summary>' + sources.length +
@@ -2258,12 +2262,20 @@ async function runPlanSearch(intent,options={},automatic=false) {
       throw new Error("Compound search evidence unavailable");
     if(catalogRoute){
       const sections=data.catalog.sections;
-      if(!Array.isArray(sections)||sections.length!==2||
-        new Set(sections.map(s=>s.query)).size!==sections.length||
+      const genre=data.plan.facets.find(f=>f.kind==="genre")?.concept;
+      const era=data.plan.era;
+      if(typeof genre!=="string"||!genre||!Number.isInteger(era.from)||!Number.isInteger(era.to))
+        throw new Error("Compound catalog plan unavailable");
+      const period=String(era.from)+(era.from===era.to?"":"s");
+      const year=era.from===era.to?String(era.from):era.from+"-"+era.to;
+      const first=request.source.startsWith("spotify--")?genre+" year:"+year:genre+" albums "+period;
+      const expected=[first,genre+" "+period,genre];
+      if(!Array.isArray(sections)||sections.length!==expected.length||
+        sections.some((s,i)=>s.query!==expected[i])||
         sections.some(s=>typeof s.query!=="string"||!s.query||
           !["returned","limited","empty_or_unconfirmed","request_failed","skipped_budget"].includes(s.status))||
         data.catalog.returned_count!==data.items.length||data.catalog.unique_count!==data.items.length||
-        data.items.length>40||data.items.some(item=>!Array.isArray(item.catalog_queries)||
+        data.items.length>60||data.items.some(item=>!Array.isArray(item.catalog_queries)||
           !item.catalog_queries.length||item.catalog_queries.some(q=>!sections.some(s=>s.query===q&&
             ["returned","limited"].includes(s.status)))))
         throw new Error("Compound catalog evidence unavailable");

@@ -1169,6 +1169,8 @@ def test_compound_native_catalog_filters_year_scope_rank_and_provenance(monkeypa
         calls.append((name, args))
         assert name == "music/search" and args["providers"] == [APPLE]
         assert args["media_types"] == ["album"] and args["limit"] == 20
+        if args["search_query"] == "classic rock albums 1970s":
+            return {"albums": []}
         if args["search_query"] == "classic rock 1970s":
             return {"albums": [
                 broad, item("album", "3", year=1980, album_type="album"),
@@ -1182,7 +1184,9 @@ def test_compound_native_catalog_filters_year_scope_rank_and_provenance(monkeypa
 
     monkeypatch.setattr(server.client, "command", command)
     data = server.search_plan(CATALOG_PLAN_QUERY, "david", "apple", source=APPLE)
-    assert len(calls) == 2
+    assert [args["search_query"] for _, args in calls] == [
+        "classic rock albums 1970s", "classic rock 1970s", "classic rock",
+    ]
     assert data["status"] == "limited" and data["unique_count"] == 2
     assert [a["name"] for a in data["items"]] == ["Exact", "Broad"]
     assert [m["kind"] for m in data["items"][0]["plan_evidence"]["matched"]] == [
@@ -1196,9 +1200,9 @@ def test_compound_native_catalog_filters_year_scope_rank_and_provenance(monkeypa
         {"kind": "occasion", "value": "a dinner party"},
     ]
     assert data["items"][1]["catalog_queries"] == ["classic rock 1970s", "classic rock"]
-    assert data["catalog"]["sections"][0]["outside_era"] == 1
-    assert data["catalog"]["sections"][0]["unknown_year"] == 1
-    assert data["catalog"]["sections"][0]["other_release"] == 1
+    assert data["catalog"]["sections"][1]["outside_era"] == 1
+    assert data["catalog"]["sections"][1]["unknown_year"] == 1
+    assert data["catalog"]["sections"][1]["other_release"] == 1
     assert not data["artists"] and not data["sections"]
 
 
@@ -1213,12 +1217,47 @@ def test_compound_native_catalog_preserves_partial_result_and_budget(monkeypatch
     assert data["status"] == "limited" and data["unique_count"] == 1
     assert data["items"][0]["uri"] == f"{SPOTIFY}://album/1"
     assert [s["status"] for s in data["catalog"]["sections"]] == [
-        "returned", "request_failed",
+        "request_failed", "returned", "request_failed",
     ]
+    assert data["catalog"]["sections"][0]["query"] == "classic rock year:1970-1979"
     monkeypatch.setattr(server.client, "command", lambda *a, **k: pytest.fail("Expired budget"))
     result = {"plan": server.interpret_plan(CATALOG_PLAN_QUERY), "limited": False}
     server._plan_catalog_albums(result, APPLE, 0)
     assert result["status"] == "limited" and not result["items"]
     assert [s["status"] for s in result["catalog"]["sections"]] == [
-        "skipped_budget", "skipped_budget",
+        "skipped_budget", "skipped_budget", "skipped_budget",
     ]
+
+
+
+@pytest.mark.parametrize(("query", "source", "first"), [
+    ("mellow jazz from 1965", SPOTIFY, "jazz year:1965"),
+    ("jazz from 1960s for dinner", SPOTIFY, "jazz year:1960-1969"),
+    ("jazz from 1960s for dinner", APPLE, "jazz albums 1960s"),
+])
+def test_compound_provider_specific_terms_remain_bounded(query, source, first):
+    plan = server.interpret_plan(query)
+    terms = server._plan_catalog_terms(plan, source)
+    assert len(terms) == len(set(terms)) == 3
+    assert terms[0] == first and terms[-1] == "jazz"
+    assert not any("genre:" in term for term in terms)
+
+
+def test_compound_seed_name_and_shared_mapping_rank_without_identity_merge(monkeypatch):
+    rows = [
+        item("artist", "9", name="Other Eagles"),
+        item("artist", "1", name="The Eagles"),
+        item("artist", "2", name="Eagles"),
+        item("artist", "2", name="Eagles", uri="library://artist/22"),
+        item("artist", "3", name="Unrelated", uri="library://artist/23"),
+        item("artist", "4", ALEXIS, name="Eagles"),
+    ]
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: {"artists": rows})
+    data = server.search_plan(PLAN_QUERY, "david", "apple", source=APPLE)
+    assert data["status"] == "choose_seed" and data["selected"] is None
+    assert [s["uri"] for s in data["seeds"]] == [
+        f"{APPLE}://artist/2", f"{APPLE}://artist/1",
+        f"{APPLE}://artist/9", f"{APPLE}://artist/3",
+    ]
+    assert data["seeds"][0]["seed_library_mapping"] is True
+    assert not data["seeds"][1].get("seed_library_mapping")
