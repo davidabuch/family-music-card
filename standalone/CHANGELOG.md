@@ -1,3 +1,10 @@
+## 0.2.93 — Contextual facet relevance
+
+- Interpret supported genre, mood and listening-context phrases as separate request facets.
+- Rank native curated names by distinct facet coverage, then title evidence and exactness; preserve native order on ties.
+- Explain exact and bounded alias evidence, selected-category name evidence, and unconfirmed facets. No audio classification, guessed items or additional provider calls.
+- Do not silently drop unsupported constraints or promote negated requests. Literal and classic escape remain available.
+
 ## 0.2.92 — Provider-curated contextual discovery
 
 - Recognize bounded mood and occasion requests, plus Genres & Moods, Recommended stations and explicit discover: queries.
