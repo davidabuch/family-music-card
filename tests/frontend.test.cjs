@@ -650,3 +650,49 @@ test('search availability describes evidence without claiming successful playbac
   assert.match(markup,/library:\/\/album\/2066/);
 });
 
+
+
+test('mobile search tracks visual viewport bounds and cleans up when leaving', () => {
+  const {run} = stateUI();
+  run(`const styleVars = new Map();
+    const rootClasses = new Set();
+    document.documentElement.style = {setProperty:(k,v)=>styleVars.set(k,v),
+      removeProperty:k=>styleVars.delete(k)};
+    document.documentElement.classList = {toggle:(k,v)=>v?rootClasses.add(k):rootClasses.delete(k)};
+    document.documentElement.clientHeight = 844;
+    window.visualViewport = {height:384,offsetTop:22,scale:1};
+    state.view="search";syncSearchViewport();
+  `);
+  assert.equal(run('styleVars.get("--search-viewport-height")'),"384px");
+  assert.equal(run('styleVars.get("--search-viewport-top")'),"22px");
+  assert.equal(run('rootClasses.has("search-keyboard-open")'),true);
+  run('window.visualViewport.scale=1.5;syncSearchViewport()');
+  assert.equal(run('styleVars.size'),0);
+  run('window.visualViewport.scale=1;window.visualViewport.height=844;syncSearchViewport()');
+  assert.equal(run('rootClasses.has("search-keyboard-open")'),false);
+  run('state.view="now";syncSearchViewport()');
+  assert.equal(run('styleVars.size'),0);
+  assert.equal(run('rootClasses.has("search-view-active")'),false);
+});
+
+test('search focus collapses filters and explicit submit dismisses keyboard', async () => {
+  const {run} = stateUI();
+  run(`wire();
+    state.view="search";
+    $("#searchOptions").open=true;
+    $("#searchScroll").scrollTop=70;
+    $("#searchInput").blur=()=>{state.blurs=(state.blurs||0)+1};
+    runSearch=async()=>{state.submits=(state.submits||0)+1};
+    $("#searchInput").listeners.focus();
+  `);
+  assert.equal(run('$("#searchOptions").open'),false);
+  assert.equal(run('$("#searchScroll").scrollTop'),0);
+  assert.equal(run('state.blurs'),undefined);
+  run('$("#searchOptions").open=true');
+  await run('submitSearch()');
+  assert.equal(run('state.blurs'),1);
+  assert.equal(run('state.submits'),1);
+  assert.equal(run('$("#searchOptions").open'),false);
+  run(`state.searchProfile="david";state.provider="spotify";state.searchType="songs";syncSearchScope()`);
+  assert.equal(run('$("#searchScope").textContent'),"David · Spotify · Songs");
+});
