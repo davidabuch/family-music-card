@@ -1,3 +1,10 @@
+## 0.2.92 — Provider-curated contextual discovery
+
+- Recognize bounded mood and occasion requests, plus Genres & Moods, Recommended stations and explicit discover: queries.
+- Browse Spotify native categories/playlists or Apple Music personal recommended stations only after explicit scoped account selection.
+- Separate name matches from other native browse choices; no audio, mood or genre inference and no claim of full catalog discovery.
+- Select a playlist/station for review, with a separate deliberate Play action; preserve literal/classic escape.
+
 ## 0.2.91 — Native genre taxonomy compatibility
 
 - Accept MA 2.10.15's null music/general taxonomy while rejecting explicit spoken-word taxonomies.

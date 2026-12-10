@@ -50,14 +50,34 @@ jobs:
 
   mobile-search-layout:
     runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install pinned WebKit test browser
+      - name: Install pinned Playwright package
+        timeout-minutes: 4
         run: |
-          npm install --no-save --no-package-lock playwright@1.56.1
-          npx playwright install --with-deps webkit
+          for attempt in 1 2; do
+            if timeout --kill-after=10s 90s npm install --no-save --no-package-lock playwright@1.56.1; then
+              exit 0
+            fi
+            echo "Playwright package installation attempt $attempt failed"
+            sleep 5
+          done
+          exit 1
+      - name: Install pinned WebKit test browser
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2; do
+            if timeout --kill-after=10s 180s npx playwright install --with-deps webkit; then
+              exit 0
+            fi
+            echo "WebKit installation attempt $attempt failed"
+            sleep 5
+          done
+          exit 1
       - name: Mobile search layout regression
+        timeout-minutes: 3
         run: node --test tests/browser_search_layout.cjs
