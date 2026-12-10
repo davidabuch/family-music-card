@@ -670,11 +670,17 @@ def test_curated_spotify_requires_verified_category_and_exact_playlist_mapping(m
     monkeypatch.setattr(server.client, "command", command)
     result = server.search_curated("relaxing jazz for dinner", "kaelah", source=source)
     assert result["status"] == "choose_category" and result["limited"]
-    assert result["categories"] == [
+    assert [{k: v for k, v in c.items() if k != "context_evidence"}
+            for c in result["categories"]] == [
         {"id": "dinner", "name": "Dinner Jazz", "matched_terms": ["dinner", "jazz"]},
         {"id": "rock", "name": "Rock", "matched_terms": []},
     ]
     assert len(calls) == 1 and not result["items"]
+    assert result["semantic"]["state"] == "structured"
+    assert len(result["categories"][0]["context_evidence"]["matched"]) == 2
+    assert result["categories"][0]["context_evidence"]["missing"] == [
+        {"kind": "mood", "value": "relaxing"}
+    ]
     with pytest.raises(ValueError, match="verified native listing"):
         server.search_curated("jazz", "kaelah", source=source, category="foreign")
     assert len(calls) == 2
@@ -685,6 +691,8 @@ def test_curated_spotify_requires_verified_category_and_exact_playlist_mapping(m
     ]
     assert result["items"][0]["matched_terms"] == ["dinner", "jazz"]
     assert result["items"][1]["matched_terms"] == []
+    assert all(m["origin"] == "category" for m in
+               result["items"][1]["context_evidence"]["matched"])
     assert calls[-2:] == [
         ("music/browse", {"path": f"{source}://categories"}),
         ("music/browse", {"path": f"{source}://categories/dinner"}),
@@ -727,3 +735,28 @@ def test_curated_empty_failure_and_bounds(monkeypatch):
     monkeypatch.setattr(server.client, "command", fail)
     result = server.search_curated("", source=source)
     assert result["status"] == "request_failed" and not result["items"]
+
+def test_curated_multi_facet_ranking_reuses_one_category_read(monkeypatch):
+    source = server.FAVORITE_ACCOUNT_INSTANCES["david"][0]
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if args["path"] == f"{source}://categories":
+            return [_curated_category(source, "jazz", "Jazz"),
+                    _curated_category(source, "chill", "Chill")]
+        return [item("playlist", "1", source, name="Jazz Classics"),
+                item("playlist", "2", source, name="Smooth Jazz Chill"),
+                item("playlist", "3", source, name="Relaxing Jazz Dinner")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_curated("relaxing jazz for dinner", "david",
+                                   source=source, category="jazz")
+    assert [x["name"] for x in result["items"]] == [
+        "Relaxing Jazz Dinner", "Smooth Jazz Chill", "Jazz Classics",
+    ]
+    assert [len(x["context_evidence"]["matched"]) for x in result["items"]] == [3, 2, 1]
+    assert result["items"][1]["context_evidence"]["missing"] == [
+        {"kind": "occasion", "value": "dinner"},
+    ]
+    assert len(calls) == 2

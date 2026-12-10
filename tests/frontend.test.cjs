@@ -1102,6 +1102,9 @@ test('curated intent recognizes narrow mood and occasion requests', () => {
     ["upbeat music for a party","upbeat music for a party","context"],
     ["music appropriate for bedtime","music appropriate for bedtime","context"],
     ["Show me chill music","chill music","context"],
+    ["mellow rock for a road trip","mellow rock for a road trip","context"],
+    ["energetic hip-hop for working out","energetic hip-hop for working out","context"],
+    ["chill acoustic rock","chill acoustic rock","context"],
     ["genres & moods","","categories"],
     ["recommended stations","","stations"],
     ["discover: acoustic rock","acoustic rock","context"],
@@ -1161,4 +1164,16 @@ test('curated response refuses foreign items and stale scope and preserves liter
   run('state.searchProfile="david";state.finishCurated({scope:"provider_curated",query:"dinner",mode:"context",sources:[],source:null,categories:[],items:[],status:"choose_source"})');
   await pending;
   assert.notEqual(run('state.searchResults.status'),"choose_source");
+});
+
+test('context evidence labels title aliases, category evidence and unconfirmed facets safely',()=>{
+  const {run}=standalone();
+  const result=run(`contextEvidenceMarkup({context_evidence:{
+    matched:[{kind:"mood",value:"relaxing",origin:"title",match:"alias",phrase:"chill"},
+      {kind:"genre",value:"jazz",origin:"category",match:"exact",phrase:"jazz"}],
+    missing:[{kind:"occasion",value:"<dinner>"}]}})`);
+  assert.match(result,/relaxing \(title: chill\)/);
+  assert.match(result,/jazz \(category name\)/);
+  assert.match(result,/Unconfirmed: &lt;dinner&gt;/);
+  assert.ok(!result.includes("<dinner>"));
 });
