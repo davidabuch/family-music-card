@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.96";
+const APP_VERSION = "0.2.97";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1093,7 +1093,7 @@ function parseCuratedIntent(query) {
   // Recognize a narrow contextual request, not arbitrary title phrases.
   // Actual category/station names are returned by the provider, not guessed.
   const mood="(?:relaxing|relaxed|calm|calming|upbeat|energetic|chill|chilled|mellow|soothing|sleepy|dreamy|romantic|peaceful|easy listening|high energy|lively|feel good)";
-  const occasion="(?:dinner|a party|party|bedtime|sleep|studying|study|working out|workout|focus|cooking|relaxing|a road trip|road trip)";
+  const occasion="(?:dinner|(?:a )?dinner party|dinner parties|(?:a )?quiet evening|quiet evenings|a party|party|bedtime|sleep|studying|study|working out|workout|focus|cooking|relaxing|a road trip|road trip)";
   const context=new RegExp("^(.*?)\\s+(?:appropriate\\s+)?for\\s+"+occasion+"$","i").exec(text);
   const prefix=context?context[1]:text;
   const modifier=new RegExp("^"+mood+"\\s+","i");
@@ -1112,15 +1112,24 @@ function parsePlanIntent(query) {
   let text=raw.replace(/^(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+/i,"");
   const explicit=/^discover\s*:/i.test(text);
   if(explicit)text=text.replace(/^discover\s*:\s*/i,"");
-  const relation=/^(.*?)(?:\s*,\s*|\s+)similar\s+to(?:\s+.*)?$/i.exec(text);
-  const prefix=relation?relation[1]:text;
-  const period=/\s+(?:from|in|released in)\s+(?:the\s+)?(?:18|19|20)\d{2}s?$/i.exec(prefix);
-  const context=period?prefix.slice(0,period.index).trim():prefix;
+  const original=text;
+  const periods=[...text.matchAll(/(?:\s*,\s*|\s+)(?:released\s+in|from|in)\s+(?:the\s+)?(?:18|19|20)\d{2}s?\b(?=\s*(?:$|,?\s*(?:similar\s+to|like|for)\s+))/gi)];
+  if(periods.length===1){
+    const p=periods[0];
+    text=(text.slice(0,p.index)+text.slice(p.index+p[0].length)).trim();
+  }
+  const relation=/^(.*?)(?:\s*,\s*|\s+)(?:similar\s+to|like)(?:\s+.*)?$/i.exec(text);
+  let context=(relation?relation[1]:text).trim();
+  const explicitAlbums=/^albums\s+(?:by|from)\s+(?:artists|bands)$/i.test(context);
+  if(!relation)context=context.replace(/\s+albums(?=\s*(?:$|,?\s*for\s+))/i,"");
+  // The router only identifies likely compound intents; the server validates
+  // exact clause boundaries, vocabulary, exclusions and all seed constraints.
+  context=context.replace(/,\s*(?=for\s+)/i," ");
   const curated=parseCuratedIntent(context);
   const genre=GENRE_INTENT_NAMES.has(context.toLowerCase().replace(/[-\s]+/g," "))||
     context.toLowerCase()==="acoustic rock"||!!parseGenreIntent(context);
-  if((relation&&(curated||genre))||(period&&curated)||
-    (explicit&&(/\bsimilar\s+to\b/i.test(text)||/\b(?:18|19|20)\d{2}s?\b/i.test(text))))
+  if((relation&&(curated||genre||explicitAlbums))||(periods.length&&curated)||
+    (explicit&&(/\b(?:similar\s+to|like)\b/i.test(original)||/\b(?:18|19|20)\d{2}s?\b/i.test(original))))
     return {query:raw};
   return null;
 }
@@ -2107,7 +2116,7 @@ function showPlanResults(data,intent) {
   const status=data.status;
   const notes={
     loading:"Preparing compound discovery…",
-    unsupported:"This complete request cannot be interpreted safely. Try a supported genre, mood, release year or decade, and a single similar-artist seed; or search the original text.",
+    unsupported:"This complete request cannot be interpreted safely. Try a supported genre with a release period and listening context, or albums by artists similar to one artist; or search the original text.",
     choose_source:"Choose a source before searching for the artist. Spotify does not supply similar artists through Music Assistant.",
     choose_seed:"Select the intended artist. Native catalog search may omit some accounts or mapped results.",
     choose_library:"This route uses the shared music library's genre associations. Choose Browse library to begin.",

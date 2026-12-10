@@ -1264,11 +1264,18 @@ test('compound search routes only intended complete or explicit compound request
   const {run}=standalone();
   for(const query of ["Mellow acoustic rock from the 1970s, similar to the Eagles",
     "rock similar to Fleetwood Mac","relaxing jazz from 1970s",
+    "classic rock from the 1970s for a dinner party",
+    "jazz from the 1960s for a quiet evening",
+    "albums by artists similar to the Eagles from the 1970s",
+    "Show albums from bands like Fleetwood Mac",
+    "Find calm jazz like Miles Davis from 1960s for dinner",
+    "jazz albums from 1970s for dinner",
     "discover: jazz from 1970s similar to Miles Davis without vocals"]){
     assert.equal(run("parsePlanIntent("+JSON.stringify(query)+")").query,query);
   }
   for(const query of ["artists similar to Eagles","Eagles albums from 1970s",
-    "jazz albums from 1970s","relaxing jazz for dinner","Dreams"]){
+    "jazz albums from 1970s","relaxing jazz for dinner","Dreams",
+    "songs by artists similar to Eagles from 1970s"]){
     assert.equal(run("parsePlanIntent("+JSON.stringify(query)+")"),null,query);
   }
 });

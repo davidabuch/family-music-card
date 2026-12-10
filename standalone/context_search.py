@@ -40,6 +40,8 @@ MOODS = {
 }
 OCCASIONS = {
     "dinner": ("dinner", "dining", "supper"),
+    "dinner party": ("dinner party", "a dinner party", "dinner parties"),
+    "quiet evening": ("quiet evening", "a quiet evening", "quiet evenings"),
     "party": ("party", "a party", "parties", "soiree", "celebration", "pregame"),
     "bedtime": ("bedtime", "sleep", "lullaby", "lullabies", "goodnight",
                 "fall asleep", "asleep"),
@@ -237,7 +239,7 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
 
 
 def interpret_plan(query: str) -> dict[str, Any]:
-    """Parse a complete bounded compound request, not a general language model."""
+    """Parse bounded compound clauses in either order without dropping constraints."""
     text = re.sub(r"^(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+", "",
                   query.strip(), flags=re.I)
     text = re.sub(r"^discover\s*:\s*", "", text, flags=re.I)
@@ -245,31 +247,61 @@ def interpret_plan(query: str) -> dict[str, Any]:
                               "era": None, "artist": "", "route": None}
     if not text or len(text) > 160 or set(_words(text).split()) & NEGATIVE:
         return result
-    # The artist is an unresolved literal seed, never an inferred identity.
-    relation = re.fullmatch(r"(.+?)(?:\s*,\s*|\s+)similar\s+to\s+(.+)", text, re.I)
-    artist = ""
-    if relation:
-        text, artist = relation.groups()
-        artist = artist.strip()
-        if (not artist or len(artist) > 80 or "," in artist
-                or re.search(r"\b(?:similar to|from|released in|with|and|or|but|during|for|"
-                             r"in (?:the )?\d{4}s?)\b", artist, re.I)):
-            return result
-    period = re.search(r"\s+(?:from|in|released in)\s+(?:the\s+)?"
-                       r"((?:18|19|20)\d{2})(s?)$", text, re.I)
+    # A period can precede an occasion or relation, or follow the seed.
+    # Require an explicit clause boundary; never extract digits inside a name.
+    periods = list(re.finditer(
+        r"(?:\s*,\s*|\s+)(?:released\s+in|from|in)\s+(?:the\s+)?"
+        r"((?:18|19|20)\d{2})(s?)\b"
+        r"(?=\s*(?:$|,?\s*(?:similar\s+to|like|for)\s+))", text, re.I,
+    ))
+    if len(periods) > 1:
+        return result
     era = None
-    if period:
+    if periods:
+        period = periods[0]
         start = int(period[1])
         if period[2] and start % 10:
             return result
         era = {"from": start, "to": start + 9 if period[2] else start}
-        text = text[:period.start()].strip()
-    intent = interpret_context(text)
-    if intent["state"] != "structured":
-        return result
-    facets = intent["facets"]
+        text = (text[:period.start()] + text[period.end():]).strip()
+    # The artist remains an unresolved literal seed requiring explicit selection.
+    relation = re.fullmatch(
+        r"(.+?)(?:\s*,\s*|\s+)(?:similar\s+to|like)\s+(.+)", text, re.I,
+    )
+    artist = ""
+    explicit_albums = False
+    if relation:
+        text, artist = relation.groups()
+        text = text.strip()
+        explicit_albums = bool(re.fullmatch(r"albums\s+(?:by|from)\s+(?:artists|bands)",
+                                            text, re.I))
+        artist = artist.strip()
+        # A recognized final occasion can follow the seed. Keep it as evidence
+        # to evaluate, not as part of the seed or a verified suitability claim.
+        occasion = re.search(r"(?:\s*,\s*|\s+)for\s+(.+)$", artist, re.I)
+        if occasion and _concept("occasion", _words(occasion[1])):
+            artist = artist[:occasion.start()].strip()
+            text = ("music" if explicit_albums else text) + " for " + occasion[1]
+        if (not artist or len(artist) > 80 or "," in artist
+                or re.search(r"\b(?:similar to|from|released in|with|and|or|but|during|for|"
+                             r"in (?:the )?\d{4}s?)\b", artist, re.I)):
+            return result
+    if explicit_albums and re.fullmatch(r"albums\s+(?:by|from)\s+(?:artists|bands)",
+                                        text, re.I):
+        facets: list[dict[str, str]] = []
+    else:
+        if not artist:
+            # Album requests are compatible with this album-only route; other
+            # media types remain with their existing dedicated search paths.
+            text = re.sub(r"\s+albums(?=\s*(?:$|,?\s*for\s+))", "", text,
+                          count=1, flags=re.I)
+        intent = interpret_context(text)
+        if intent["state"] != "structured":
+            return result
+        facets = intent["facets"]
     genre = next((f for f in facets if f["kind"] == "genre"), None)
-    if not genre or not (artist or (era and len(facets) > 1)):
+    if not (artist and (genre or explicit_albums) or
+            not artist and genre and era and len(facets) > 1):
         return result
     return {"state": "structured", "facets": facets, "era": era, "artist": artist,
             "route": "related_albums" if artist else "library_genre_era"}

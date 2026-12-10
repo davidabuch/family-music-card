@@ -319,3 +319,6 @@ PR #146 head 0b32574da1dc24cc43c29b8c820f13040d9c6b24 CI 48625704245 green after
 
 ## 0.2.96 candidate
 Exact MA 2.10.15 Apple album parser exposes year and metadata.genres from catalog; native similar artists available on Apple, not Spotify. Existing live David Apple seed search the Eagles returned Eagles and several distinct same-name artists; explicit identity selection required. Candidate bounded compound planner, native relation and album metadata, shared-library genre era path, missing mood/occasion explicit. CI and live compound results pending. No musical suitability claim, no physical playback or credential modifications.
+
+## 0.2.97 candidate
+0.2.96 deployed and health/info/index/worker verified, 19 players. Direct read-only compound plan calls rejected three ordinary formulations: genre + era + dinner party, genre + era + quiet evening, and explicit albums by similar artists + era. Root cause: trailing-period/artist-only grammar and incomplete occasion vocabulary, plus frontend route restrictions. Candidate handles bounded clause order, explicit related albums without invented genre, and intact compound occasions. Regression, CI, deployment and live end-to-end evidence pending; no playback or credential changes.
