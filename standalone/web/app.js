@@ -1892,6 +1892,8 @@ function showCuratedResults(data,intent) {
   const browseItems=items.filter(entry=>!matches(entry));
   const noNameMatch=intent.seed && (categories.length||items.length) &&
     !matchedCategories.length && !matchedItems.length;
+  const categoryMarkup=categoryGroup(structured?"Categories with facet evidence":"Categories matching request words",matchedCategories)+
+    categoryGroup(intent.seed?"Other native categories":"Native categories",browseCategories);
   body.innerHTML='<div class="relation-intent curated-intent"><strong>Explore curated music</strong><p>'+
     escapeHtml(intent.seed|| (intent.mode==="stations"?"Recommended stations":"Genres & moods"))+
     ' · Provider categories, playlists and personal stations. Name evidence is not verified mood, audio or genre classification.</p>'+
@@ -1916,11 +1918,11 @@ function showCuratedResults(data,intent) {
     (review?'<div class="relation-intent curated-review"><strong>'+escapeHtml(review.name)+
       '</strong><p>'+escapeHtml(source?.label||"")+' · Selected '+label+
       '. Playback is a separate action.</p>'+contextEvidenceMarkup(review)+'<button type="button" class="artist-source" id="playCurated">Play '+label+'</button></div>':"")+
-    categoryGroup(structured?"Categories with facet evidence":"Categories matching request words",matchedCategories)+
-    categoryGroup(intent.seed?"Other native categories":"Native categories",browseCategories)+
+    (!combined?categoryMarkup:"")+
     (fullItems.length?searchSection("Name evidence for every facet","playlists",fullItems,true,0,true):"")+
     (partialItems.length?searchSection(structured?"Partial facet evidence":"Names matching request words","playlists",partialItems,true,0,true):"")+
     (browseItems.length?searchSection(intent.seed?"Other provider "+label+"s":"Provider "+label+"s","playlists",browseItems,true,0,true):"")+
+    (combined&&categoryMarkup?'<details class="combined-category-options"><summary>Browse individual categories</summary>'+categoryMarkup+'</details>':"")+
     (data.status==="request_failed"?'<button type="button" class="artist-source" id="curatedRetry">Retry discovery</button>':"");
   body.querySelector("#literalSearch")?.addEventListener("click",()=>{
     if (searchScopeKey()!==key) return;
@@ -1990,6 +1992,18 @@ async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false
       (data.combined&&(!Array.isArray(data.combined.sections)||data.selected||data.source?.kind!=="categories"))||
       data.items.some(item=>!sourceId||!String(item.uri).startsWith(sourceId+"://playlist/")))
       throw new Error("Provider discovery response unavailable");
+    if(data.combined){
+      const sections=data.combined.sections;
+      const known=new Map(data.categories.map(c=>[c.id,c.name]));
+      const successful=new Map(sections.filter(c=>["returned","limited","empty_or_unconfirmed"].includes(c.status)).map(c=>[c.id,c.name]));
+      if(!sections.length||sections.length>3||new Set(sections.map(c=>c.id)).size!==sections.length||
+        sections.some(c=>!known.has(c.id)||known.get(c.id)!==c.name)||
+        data.combined.returned_count!==data.items.length||data.items.length>100||
+        new Set(data.items.map(item=>item.uri)).size!==data.items.length||
+        data.items.some(item=>!Array.isArray(item.curated_categories)||!item.curated_categories.length||
+          item.curated_categories.some(c=>!successful.has(c.id)||successful.get(c.id)!==c.name)))
+        throw new Error("Combined category evidence unavailable");
+    }
     show({...data,curated_mode:true,curated_scope_key:key});
   }catch(error){
     if(current())show({...loading,status:"request_failed"});
