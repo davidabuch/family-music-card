@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.87";
+const APP_VERSION = "0.2.88";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -16,6 +16,7 @@ const state = {
   searchPreviewTimer: null,
   searchPreferenceEpoch: 0,
   searchResults: null,
+  literalSearchQuery: null,
   searchDetail: null,
   searchDetailController: null,
   artistFilter: null,
@@ -1008,6 +1009,22 @@ const SEARCH_TYPES = {
   playlists: "playlists", radio: "radio",
 };
 
+// Deliberately narrow grammar: ordinary titles and unsupported free-form
+// requests remain literal catalog searches. No guessed identities or LLM.
+function parseRelationIntent(query) {
+  const text = String(query || "").trim();
+  if (text.length > 160) return null;
+  const match = /^(?:(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+)?(?:(artists|bands|songs|tracks)\s+(?:like|similar\s+to)|similar\s+(artists|bands|songs|tracks)\s+to)(?:\s+(.+))?$/i.exec(text);
+  if (!match) return null;
+  const kind = /^(artists|bands)$/i.test(match[1] || match[2]) ? "artists" : "tracks";
+  return {kind, seed:(match[3] || "").trim()};
+}
+
+function activeRelationIntent(query = String($("#searchInput").value || "").trim()) {
+  return state.searchEngine === "2" && state.literalSearchQuery !== query
+    ? parseRelationIntent(query) : null;
+}
+
 function searchArtistKey(name) {
   return String(name || "").normalize("NFKD").replace(/\p{M}/gu, "")
     .toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ")
@@ -1034,7 +1051,7 @@ function searchSourceLabel(item) {
   return [label, album, searchAvailabilityLabel(item)].filter(Boolean).join(" · ");
 }
 
-function searchItemMarkup(item, row = false) {
+function searchItemMarkup(item, row = false, showSource = false) {
   const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
   const edition = [item.version,item.year].filter(Boolean).join(" · ");
   const version = edition ? '<div class="search-edition">' +
@@ -1042,7 +1059,8 @@ function searchItemMarkup(item, row = false) {
   const status = searchAvailabilityLabel(item);
   const availability = status ? '<div class="search-edition">' +
     escapeHtml(status) + '</div>' : "";
-  if (!sources.length && !version && !availability) return itemMarkup(item, row);
+  const sourceLabel = showSource ? '<div class="search-edition">' + escapeHtml(searchSourceLabel(item)) + '</div>' : "";
+  if (!sources.length && !version && !availability && !sourceLabel) return itemMarkup(item, row);
   const options = sources.length > 1
     ? '<details class="search-sources"><summary>' + sources.length +
       ' matching sources</summary>' + sources.map((source) =>
@@ -1051,15 +1069,15 @@ function searchItemMarkup(item, row = false) {
         '</button>').join("") + '</details>'
     : "";
   return '<div class="search-result">' + itemMarkup(item, row) + version +
-    availability + options + '</div>';
+    availability + sourceLabel + options + '</div>';
 }
 
-function searchSection(title, kind, items, row = false, total = 0) {
+function searchSection(title, kind, items, row = false, total = 0, showSource = false) {
   const more = total ? '<button type="button" class="search-see-all" data-search-all="' +
     kind + '">See all ' + total + '</button>' : "";
   return '<section class="section" data-search-kind="' + kind + '"><div class="search-section-heading"><h3>' +
     title + '</h3>' + more + '</div><div class="' + (row ? "recent-list" : "grid") + '">' +
-    items.map((item) => searchItemMarkup(item, row)).join("") + '</div></section>';
+    items.map((item) => searchItemMarkup(item, row, showSource)).join("") + '</div></section>';
 }
 
 function searchCorrectionMarkup(data) {
@@ -1070,7 +1088,9 @@ function searchCorrectionMarkup(data) {
 
 function applySearchCorrection(data) {
   if (state.searchResults !== data || !data?.suggested_query) return;
-  $("#searchInput").value = data.suggested_query;
+  const intent = activeRelationIntent();
+  $("#searchInput").value = intent ? (intent.kind === "artists" ? "Artists like " : "Songs like ") + data.suggested_query : data.suggested_query;
+  state.literalSearchQuery = null;
   state.artistFilter = null;
   state.searchType = "all";
   syncSearchType();
@@ -1187,6 +1207,7 @@ function syncClearSearch() {
 }
 
 function resetSearchText() {
+  state.literalSearchQuery = null;
   closeSearchDetail();
   closeSearchOptions();
   scrollSearchToTop();
@@ -1301,7 +1322,7 @@ function renderSearchDetail() {
         (tracks.length ? '<h3>Songs (' + tracks.length + ')</h3><div class="detail-tracks">' + list + '</div>' : '') +
         (data.truncated ? '<p class="detail-notice">Showing up to 200 tracks.</p>' : ''));
   wireDiscovery(body,context);
-  body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>void openSearchDetail(item,kind,{replace:true}));
+  body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>void openSearchDetail(item,kind,{replace:true,discover:context.autoDiscover}));
   body.querySelectorAll("[data-detail-play]").forEach(button=>button.addEventListener("click",async()=>{
     if (state.searchDetail !== context || state.pendingUri || searchScopeKey() !== context.key) return;
     const media = playables[Number(button.dataset.detailPlay)];
@@ -1374,8 +1395,8 @@ async function loadDiscovery(context,catalog) {
   try {
     // Artist browsing may select a linked native source. Discovery follows
     // that visible selection, not the original shared-library anchor.
-    const uri = context.kind === "artists" ? context.data.catalog?.uri || context.data.selected.uri
-      : context.data.selected.uri;
+    const uri = context.discoverySeedUri || (context.kind === "artists"
+      ? context.data.catalog?.uri || context.data.selected.uri : context.data.selected.uri);
     const params = new URLSearchParams({uri,profile:context.profile,
       provider:context.provider,source:detailSourceHint(context.data.selected),catalog});
     const data = await api("/api/search-discovery?" + params,{signal:controller.signal});
@@ -1455,13 +1476,13 @@ function renderArtistDetail(context) {
     '</p></div></div>' +
     (sources ? '<div class="artist-sources" aria-label="Artist catalog source">' + sources + '</div>' : '') +
     (data ? '<p class="detail-notice">Catalog entries returned by this source; completeness is not guaranteed. Different editions remain separate.</p>' : '') +
+    (data && state.searchEngine === "2" ? renderDiscoveryMarkup(context) : "") +
     (error ? '<p class="detail-notice">' + escapeHtml(error) + '</p>'
       : !data ? '<div class="empty">Loading artist catalog…</div>' : sections.join("")) +
-    (data && state.searchEngine === "2" ? renderDiscoveryMarkup(context) : "") +
     (retry ? '<button type="button" id="retrySearchDetail">Retry catalog</button>' : '');
   wireDiscovery(body,context);
   body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>
-    void openSearchDetail(item,"artists",{catalog:chosen,replace:true,choices}));
+    void openSearchDetail(item,"artists",{catalog:chosen,replace:true,choices,discover:context.autoDiscover && !data}));
   body.querySelectorAll("[data-artist-source]").forEach(button=>button.addEventListener("click",()=>{
     const choice = choices[Number(button.dataset.artistSource)];
     if (state.searchDetail !== context || !choice || choice.uri === chosen) return;
@@ -1488,7 +1509,7 @@ async function openSearchDetail(item, kind, options = {}) {
     provider:state.provider,key:searchScopeKey(),data:null,error:null,
     parent:options.parent || (options.replace ? previous?.parent : null),
     parentScroll:options.parent ? $("#searchDetail").scrollTop : previous?.parentScroll,
-    catalog:options.catalog || "",choices:options.choices || [],
+    catalog:options.catalog || "",choices:options.choices || [],autoDiscover:options.discover === true,
     scrollTop:previous?.scrollTop ?? $("#searchScroll").scrollTop};
   state.searchDetail = context;
   state.searchDetailController = controller;
@@ -1508,7 +1529,11 @@ async function openSearchDetail(item, kind, options = {}) {
         state.view !== "search" || searchScopeKey() !== context.key) return;
     if (!data?.selected?.uri) throw new Error("Music details unavailable");
     context.data = data;
+    // Explicit seed selection authorizes a bounded read, never playback.
+    // Keep a shared seed as the anchor so a native source is explicitly chosen.
+    if (context.autoDiscover) context.discoverySeedUri = data.selected.uri;
     renderSearchDetail();
+    if (context.autoDiscover) await loadDiscovery(context,"");
   } catch (error) {
     if (state.searchDetail === context && !controller.signal.aborted) {
       context.error = error.message;
@@ -1519,9 +1544,54 @@ async function openSearchDetail(item, kind, options = {}) {
   }
 }
 
+function relationNotice(data,intent) {
+  const preview = data.search_meta?.stage === "library";
+  const partial = data.search_meta?.status === "partial" || data.search_meta?.full_failed;
+  const streaming = data.search_meta?.stage === "stream";
+  if (partial) return "Some catalog matches may be missing. Search again to retry.";
+  if (preview && data.search_meta?.full_pending) return "Library matches; expanding to the full catalog…";
+  if (streaming) return "Catalog matches are still arriving.";
+  if (preview) return "Library matches only.";
+  if (data.search_meta?.account_catalog_may_be_incomplete) return "Account catalog results may be limited.";
+  return "";
+}
+
+function showRelationSeeds(data,intent) {
+  const body = $("#searchBody");
+  const key = searchScopeKey();
+  const query = $("#searchInput").value.trim();
+  const noun = intent.kind === "artists" ? "artist" : "song";
+  const label = intent.kind === "artists" ? "Find similar artists" : "Find similar songs";
+  const items = Array.isArray(data[intent.kind]) ? data[intent.kind].slice(0,40) : [];
+  const note = relationNotice(data,intent);
+  body.innerHTML = '<div class="relation-intent"><strong>' + label + '</strong>' +
+    (intent.seed ? '<p>Choose the matching ' + noun + ' for <b>' + escapeHtml(intent.seed) +
+      '</b>. Profile and service filters still apply; shared items ask you to choose a source.</p>'
+      : '<p>Enter a ' + noun + ' name to find related music.</p>') +
+    '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>' +
+    catalogProgressNotice(data.search_meta) +
+    (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') +
+    searchCorrectionMarkup(data) +
+    (items.length ? searchSection("Choose a " + noun,intent.kind,items,true,0,true)
+      : intent.seed ? '<div class="empty">No matching ' + noun + ' returned yet.</div>' : '');
+  body.querySelector("#literalSearch")?.addEventListener("click",()=>{
+    if (searchScopeKey() !== key) return;
+    state.literalSearchQuery = query;
+    void submitSearch();
+  });
+  body.querySelector("#searchCorrection")?.addEventListener("click",()=>applySearchCorrection(data));
+  const section = body.querySelector("[data-search-kind]");
+  if (section) wirePlayable(section,[items.flatMap(item=>[item,...(item.search_sources || [])])],null,item=>{
+    if (state.searchResults !== data || searchScopeKey() !== key || state.view !== "search") return;
+    return openSearchDetail(item,intent.kind,{discover:true});
+  });
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
+  const intent = activeRelationIntent();
+  if (intent) {showRelationSeeds(data,intent);return;}
   const preview = data.search_meta?.stage === "library";
   const profile = state.searchProfile;
   const epoch = state.searchPreferenceEpoch;
@@ -1635,7 +1705,8 @@ function syncSearchViewport() {
 }
 
 function searchScopeKey(query = $("#searchInput").value.trim()) {
-  return JSON.stringify([query,state.provider,state.searchProfile,state.searchEngine,state.singleResponseCatalog]);
+  return JSON.stringify([query,state.provider,state.searchProfile,state.searchEngine,state.singleResponseCatalog,
+    state.literalSearchQuery === query]);
 }
 
 function submitSearch() {
@@ -1671,8 +1742,11 @@ function cancelSearch() {
 
 function scheduleSearchPreview() {
   const query = $("#searchInput").value.trim();
-  if (state.searchEngine !== "2" || query.length < 3 || query.length > 160 ||
-      /^[a-z][a-z0-9+.-]*:/i.test(query)) return;
+  const intent = activeRelationIntent(query);
+  if (intent && !intent.seed) {showRelationSeeds({},intent);return;}
+  const seed = intent?.seed || query;
+  if (state.searchEngine !== "2" || seed.length < 3 || query.length > 160 ||
+      /^[a-z][a-z0-9+.-]*:/i.test(seed)) return;
   const key = searchScopeKey(query);
   state.searchPreviewTimer = window.setTimeout(async () => {
     state.searchPreviewTimer = null;
@@ -1780,8 +1854,11 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
     ? state.searchResults : null;
   cancelSearch();
   state.searchResults = retainedPreview;
-  const query = $("#searchInput").value.trim();
+  const rawQuery = $("#searchInput").value.trim();
+  const intent = activeRelationIntent(rawQuery);
+  const query = intent?.seed ?? rawQuery;
   syncClearSearch();
+  if (intent && !query) {showRelationSeeds({},intent);return;}
   if (!query || (previewOnly && (state.searchEngine !== "2" ||
       query.length < 3 || /^[a-z][a-z0-9+.-]*:/i.test(query)))) {
     $("#searchBody").innerHTML = "";
@@ -1792,9 +1869,10 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
   const requestId = state.searchRequestId;
   const controller = new AbortController();
   state.searchController = controller;
-  if (!previewOnly) state.searchFullKey = searchScopeKey(query);
+  const requestKey = searchScopeKey(rawQuery);
+  if (!previewOnly) state.searchFullKey = requestKey;
   const base = `/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}&engine=${state.searchEngine}`;
-  const current = () => requestId === state.searchRequestId && !controller.signal.aborted;
+  const current = () => requestId === state.searchRequestId && !controller.signal.aborted && searchScopeKey() === requestKey;
   const options = {signal: controller.signal};
   const show = (data) => {
     if (!current()) return;
@@ -1802,7 +1880,10 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
     showSearchResults();
   };
   if (progressiveCatalogEligible(query, previewOnly)) {
-    if (!retainedPreview) body.innerHTML = '<div class="empty">Searching catalog…</div>';
+    if (!retainedPreview) {
+      if (intent) showRelationSeeds({search_meta:{stage:"stream"}},intent);
+      else body.innerHTML = '<div class="empty">Searching catalog…</div>';
+    }
     let lastSnapshot = null;
     try {
       const streamPath = base.replace("/api/search?", "/api/search-stream?");
@@ -1826,7 +1907,8 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
       } else if (retainedPreview) {
         show({...retainedPreview, search_meta:{...retainedPreview.search_meta, full_failed:true, full_pending:false}});
       } else {
-        body.innerHTML = '<div class="empty">' + escapeHtml(error.message) + '</div>';
+        if (intent) showRelationSeeds({search_meta:{status:"partial"}},intent);
+        else body.innerHTML = '<div class="empty">' + escapeHtml(error.message) + '</div>';
       }
     } finally {
       if (state.searchController === controller) {state.searchController = null;state.searchFullKey = null;}
@@ -1835,8 +1917,10 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
   }
   const usePreview = state.searchEngine === "2" && query.length >= 3
     && !/^[a-z][a-z0-9+.-]*:/i.test(query);
-  if (!retainedPreview) body.innerHTML = '<div class="empty">' +
-    (previewOnly ? "Searching library…" : "Searching…") + '</div>';
+  if (!retainedPreview) {
+    if (intent) showRelationSeeds({search_meta:{stage:previewOnly?"library":"stream",full_pending:true}},intent);
+    else body.innerHTML = '<div class="empty">' + (previewOnly ? "Searching library…" : "Searching…") + '</div>';
+  }
   let fullFinished = false;
   let previewData = retainedPreview;
   const previewTask = usePreview && !retainedPreview ? api(base + "&stage=library", options).then(data => {
@@ -1869,7 +1953,8 @@ async function runSearch({previewOnly = false, autoExpand = false, automatic = f
       show({...previewData, search_meta:{...previewData.search_meta,
         stage:"library", full_failed:true}});
     } else {
-      body.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+      if (intent) showRelationSeeds({search_meta:{status:"partial"}},intent);
+      else body.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
     }
   } finally {
     if (state.searchController === controller) {state.searchController = null;state.searchFullKey = null;}
