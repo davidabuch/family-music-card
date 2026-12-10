@@ -295,3 +295,9 @@ PR #142 head df4c14656c5a02753577f114a8c0647ef43649d3 CI 48611006488 green (312 
 
 ## 0.2.92 candidate
 Exact MA 2.10.15 source confirms Spotify native categories path (global session availability may vary) and Apple personal station browse. Candidate explicit source choices, verified category and playlist mappings, contextual name evidence only, separate review and playback action. No unrelated-account fetch, inferred mood or credentials changes. Live native schema/results and CI remain commissioning gates.
+
+## 0.2.92 release
+PR #143 corrected head 8896a6309d9f4b180960ceca03087d076ab0178e CI 48618454766 green; exact main 530b82dec9c05af9ea3efe61d0ed6b9783f0f1e5 CI 48618706717 green (316 Python tests,16 subtests,Node/WebKit); nine app/test/workflow blobs matched. Original mobile install stalled; workflow split pinned package/browser setup with bounded retries/timeouts, no test relaxation. HA 0.2.92 health/info/index/JS/worker verified, 19 players. Spotify David/Kaelah 50 categories each, David Jazz 45 playlists/32 name matches, Chill 48/4; Kaelah Party 44/12. Apple David 14 exact-source personal station playlists, no dinner-jazz title matches. Foreign account and fabricated category rejected, incompatible scope explicit, shared Jazz 69 tracks. Read-only probes; Oliver paused unchanged; physical iPhone and playback NOT RUN. PR #143 comment 7596612173.
+
+## 0.2.93 candidate
+Baseline live category names gathered on 0.2.92: Jazz contains Easy Jazz, Smooth Jazz Chill, Jazzy Christmas Dinner and unrelated titles; Party includes Dance Party and Party Hits; Sleep includes Deep Sleep and Sweet Lullabies. Existing literal word overlap misses alias evidence. Candidate complete-phrase facets, bounded lexical aliases, coverage ranking and explanation without changing provider reads or identities. CI and live relevance pending; no musical suitability or physical commissioning claim.
