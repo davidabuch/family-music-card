@@ -65,18 +65,73 @@ def _unique(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def _credit_name(value: Any) -> str:
+    """Keep articles here: two artists with similar names need distinct evidence."""
+    return unicodedata.normalize("NFKC", str(value or "")).casefold().strip()
+
+
+def _identity(uri: Any) -> tuple[str, str] | None:
+    if not isinstance(uri, str) or "://" not in uri:
+        return None
+    provider, path = uri.split("://", 1)
+    if not path.startswith("artist/"):
+        return None
+    return provider.split("--", 1)[0], path
+
+
+def _credit_strength(artist: dict[str, Any], credit: dict[str, Any]) -> int:
+    identity = _identity(artist.get("uri"))
+    credited = _identity(credit.get("uri"))
+    if identity and credited and identity == credited:
+        return 3
+    if _credit_name(artist.get("name")) != _credit_name(credit.get("name")):
+        return 0
+    # A name-only credit (MA Apple Music may return one) is weaker than an ID.
+    # Contradictory native IDs from the same provider are not evidence.
+    if identity and credited and identity[0] == credited[0]:
+        if credited[1][7:].casefold() != _credit_name(credit.get("name")):
+            return 0
+    return 1
+
+
+def _artist_support(artist: dict[str, Any], results: dict[str, Any]) -> tuple[int, int]:
+    direct: set[str] = set()
+    names: set[str] = set()
+    for kind in ("albums", "tracks"):
+        for item in results[kind]:
+            strength = max((_credit_strength(artist, credit)
+                            for credit in item.get("artists", [])
+                            if isinstance(credit, dict)), default=0)
+            title = canonical(item.get("name"))
+            if strength == 3:
+                direct.add(title)
+            if strength:
+                names.add(title)
+    return len(direct), len(names)
+
+
 def rank(query: str, results: dict[str, Any], limit: int) -> dict[str, Any]:
     key = canonical(query)
     unique = {kind: _unique(results.get(kind, [])) for kind in KINDS}
-    artist_intent = any(match_score(key, i.get("name")) >= 98 for i in unique["artists"])
+    # An exact name alone is insufficient: different artists can share it.
+    support = {i["uri"]: _artist_support(i, unique) for i in unique["artists"]}
+    candidates = sorted(unique["artists"], key=lambda i: (
+        -match_score(key, i.get("name")),
+        -support[i["uri"]][1], -support[i["uri"]][0],
+    ))
+    artist = candidates[0] if candidates else None
+    artist_intent = bool(artist and match_score(key, artist.get("name")) >= 98)
     ordered = {}
     for kind, items in unique.items():
+        if kind == "artists":
+            ordered[kind] = candidates[:limit]
+            continue
         ordered[kind] = sorted(
             items, key=lambda item: -item_score(key, item, artist_intent)
         )[:limit]
     top = None
     if artist_intent:
-        top = {"kind": "artists", "item": ordered["artists"][0]}
+        top = {"kind": "artists", "item": artist}
     else:
         best = 97
         for kind in ("tracks", "albums", "artists", "playlists"):
@@ -114,7 +169,14 @@ def enhanced_search(
         raise ValueError("Search must contain 1–160 characters")
     original = retrieve(query)
     result = rank(query, original, limit)
-    alternate = variant(query) if result["top_result"] is None else None
+    # Do not let an unrelated exact-name hit prevent article-variant recovery.
+    top = result["top_result"]
+    weak_artist = (top and top["kind"] == "artists"
+                   and len(original.get("artists", [])) > 1
+                   and not any(_artist_support(
+                       top["item"], {kind: original.get(kind, []) for kind in KINDS}
+                   )))
+    alternate = variant(query) if top is None or weak_artist else None
     status = "results"
     if alternate and alternate.casefold() != query.casefold():
         try:

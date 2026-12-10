@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.72";
+const APP_VERSION = "0.2.73";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],

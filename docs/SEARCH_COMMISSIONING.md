@@ -33,3 +33,15 @@ track and David Apple album to the corresponding library records. MA may normali
 native instance URIs to library objects; this verifies resolution, not account-specific
 stream routing or physical playback. Version 0.2.72 is the proposed standalone
 commissioning build. Existing HA custom integration version is unchanged.
+
+## 0.2.72 live commissioning
+PR #123 merged at 220c802f95c78b6395e93653aecae16b9b658b0b with tree
+281530eff0429ae00b6f4b912ae1563ea9880dff equal to tested candidate. All CI green
+(run 48474468100). Supervisor and live /api/info and /api/health reported 0.2.72,
+19 players. Live Eagles Everyone and David Apple correctly ranked the band first;
+David Spotify recovered one artist and one track (Hotel California) from library,
+where old search returned zero. The Eagles Everyone returned an unrelated same-name
+artist first despite credit evidence for the correct Eagles. FAILED identity gate;
+fix-forward on commissioning line. Fleetwood Mak retrieved correct artist but slow
+(~8.1 seconds connector wall time) and no Top Result; performance remains pending.
+0.2.73 proposed because Supervisor updates remote apps by increasing version.
