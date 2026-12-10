@@ -116,3 +116,22 @@ submission blurs the input. The mobile search view uses the unzoomed visualViewp
 height/top and an independent scrolling results region; resize/scroll events update
 geometry. No forced zoom or global keyboard manipulation. Desktop retains normal
 flow. Library previews use compact rows. Reset is not a service selector.
+
+## Progressive shared streaming catalog
+Use the supported MA 2.10.15 music/search providers argument: library only,
+Apple only, Spotify only. MA still suppresses provider results mapped to the
+library even when library is excluded; retain the independent full library
+candidate set. Stream NDJSON snapshots through /api/search-stream, recomputing
+rank/consolidation from original candidates in stable library/Apple/Spotify
+interleave order. One admitted stream, two catalog worker threads; the existing
+two-search HTTP admission still applies. A separate ordinary search can overlap,
+so the global maximum is two search HTTP requests, not two upstream HTTP calls.
+At most one aggregate alternate query after independent retrieval, never after
+an explicit source failure. Short-lived isolated progressive cache, no storage
+of partial or empty results. A canceled browser cannot guarantee cancellation of
+already dispatched upstream work; no automatic duplicate full query on stream
+failure. Legacy endpoint and explicit single-response setting remain available.
+Named profiles and selected services use existing account-scoped retrieval;
+no account substitutions. MA may suppress provider failures inside a successful
+response: empty remote results are unconfirmed, returned results do not prove
+completeness. Source timings exclude browser and proxy overhead.

@@ -189,3 +189,21 @@ Reorganized controls into compact header and collapsed filters, nested settings,
 visual viewport fit and independent scrolling results. Corrected reset button
 provider selector collision. WebKit simulated reduced-viewport and frontend
 regressions added. CI, actual iPhone confirmation and live deployment pending.
+
+## 0.2.81 mobile release
+PR #132 merged 4a9e5a60c571f025b8488c69b2408f4a184b2f51, tested tree
+ a8395d9b81c1dbb0ae43a1f990600a339d713a20 matched, CI 48487324149 green.
+WebKit simulated reduced viewport at 320/390 px passed; live 0.2.81 app healthy,
+19 players; user confirmed improved actual iPhone layout. No physical playback
+stimulus. 0.2.79/80 included in deployed build.
+
+## 0.2.82 progressive candidate
+Read MA 2.10.15 controller: independent providers selection supported, global
+search gathers all provider coroutines, deduplicates against library and omits
+failed responses. Live Joni Mitchell A Case of You read-only source probe:
+library empty, Apple 25 tracks, Spotify 40 tracks. Connector parallel call wall
+times were identical (~12.4s); not independent source latency evidence. Implemented
+NDJSON stream, bounded worker/admission, source states and stable final fusion.
+Scope initially Everyone/All services ordinary explicit full search only. Named
+account completeness still unresolved. Exact candidate CI, live source timing
+and actual PWA interaction pending; no production changes or playback stimulus.

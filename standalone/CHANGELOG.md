@@ -1,3 +1,15 @@
+## 0.2.82 — Progressive shared streaming catalog
+
+- Everyone / All services full searches deliver library results, then independent
+  Apple Music and Spotify snapshots as requests finish; final server ranking
+  and recording consolidation use the original candidates in stable order.
+- Display source progress, retain received results on interruption, and do not
+  equate empty responses with permanent unavailability or guaranteed completeness.
+- One progressive stream at a time, at most two concurrent catalog workers,
+  bounded alternate query, separate short-lived cache, no per-keystroke remote calls.
+- Named profiles, single-service searches, shared links and classic mode retain
+  their existing path. Search settings offers single-response catalog rollback.
+
 ## 0.2.81 — Compact mobile search
 
 - Collapse family profile, service and type filters into one summary row;
