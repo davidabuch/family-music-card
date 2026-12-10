@@ -52,6 +52,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         const playRequests=[];
         const catalogRequests=[];
         const discoveryRequests=[];
+        const eraRequests=[];
         let holdArtistDiscovery = false;
         let releaseArtistDiscovery = null;
         await page.addInitScript(()=>{
@@ -98,7 +99,21 @@ test("WebKit search results remain visible and scrollable above reduced viewport
             } else if (url.searchParams.get("uri")===artist.uri) {
               const choices=[{uri:artist.uri,label:"Saved library"},{uri:"apple_music--fixture://artist/1",label:"Apple Music · David"}];
               const catalog=choices.find(c=>c.uri===url.searchParams.get("catalog"))||choices[1];
-              json={selected:artist,catalog,catalog_choices:choices,tracks_label:"Top songs",
+              const era=url.searchParams.get("era");
+              if (era) {
+                eraRequests.push({era,catalog:url.searchParams.get("catalog")});
+                const [from,to]=era.split("-").map(Number);
+                const chosen=url.searchParams.get("catalog");
+                json={selected:artist,catalog:chosen?catalog:null,catalog_choices:choices,albums:[],
+                  top_tracks:[],section_states:{},
+                  era:{from,to,choose_source:!chosen}};
+                if(chosen) {
+                  json.albums=chosen===artist.uri?[]:fullAlbums.slice(0,2).map(a=>({...a,album_type:"album",year:1976}));
+                  json.section_states={albums:"returned"};
+                  json.era={from,to,matched:json.albums.length,scanned:4,unknown_year:1,
+                    outside_era:chosen===artist.uri?2:0,other_release:1};
+                }
+              } else json={selected:artist,catalog,catalog_choices:choices,tracks_label:"Top songs",
                 albums:fullAlbums.map(a=>({...a,album_type:"album",year:1976})),
                 top_tracks:tracks,section_states:{albums:"returned",top_tracks:"returned"}};
             } else {
@@ -263,6 +278,33 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(playRequests.length,playCount);
         await page.locator("#closeSearchDetail").click();
         assert.equal(await page.locator("#searchInput").inputValue(),"Songs similar to Dreams");
+        await page.locator("#clearSearch").click();
+        catalogRequests.length=0;
+        discoveryRequests.length=0;
+        await page.locator("#searchInput").fill("Eagles albums from the 1970s");
+        await page.locator("#searchBody .relation-intent").filter({hasText:"1970–1979"}).waitFor();
+        await page.locator('#searchBody [data-search-kind="artists"] .playable').first().click();
+        await page.locator(".era-summary").filter({hasText:"Choose a catalog"}).waitFor();
+        assert.deepEqual(eraRequests[0],{era:"1970-1979",catalog:null});
+        assert.equal(await page.locator('#searchDetail [data-search-kind="albums"]').count(),0);
+        await page.locator("[data-artist-source]").filter({hasText:"Apple Music"}).click();
+        await page.locator(".era-summary").filter({hasText:"2 matching albums"}).waitFor();
+        assert.equal(await page.locator('#searchDetail [data-search-kind="albums"] .playable').count(),2);
+        assert.equal(await page.locator('#searchDetail [data-search-kind="tracks"]').count(),0);
+        assert.equal(await page.locator("#discoverSongs").count(),0);
+        await page.locator('#searchDetail [data-search-kind="albums"] .playable').first().click();
+        await page.locator("#searchDetail .detail-track").first().waitFor();
+        await page.locator("#closeSearchDetail").click();
+        await page.locator(".era-summary").filter({hasText:"2 matching albums"}).waitFor();
+        await page.locator("[data-artist-source]").filter({hasText:"Saved library"}).click();
+        await page.locator(".era-summary").filter({hasText:"0 matching albums"}).waitFor();
+        assert.deepEqual(eraRequests.at(-1),{era:"1970-1979",catalog:artist.uri});
+        assert.equal(await page.locator('#searchDetail [data-search-kind="albums"]').count(),0);
+        assert.equal(discoveryRequests.length,0);
+        assert.equal(playRequests.length,playCount);
+        assert.ok(catalogRequests.length && catalogRequests.every(q=>q==="Eagles"));
+        await page.locator("#closeSearchDetail").click();
+        assert.equal(await page.locator("#searchInput").inputValue(),"Eagles albums from the 1970s");
         await page.locator("#clearSearch").click();
         await page.locator("#searchInput").fill("Ea");
 
