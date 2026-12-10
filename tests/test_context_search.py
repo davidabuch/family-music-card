@@ -1,8 +1,20 @@
 """Contextual search acceptance matrix independent of the provider fixtures."""
 
+import importlib.util
+from pathlib import Path
+
 import pytest
 
-from standalone.context_search import context_evidence, interpret_context, rank_context
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location(
+    "context_search_test_module", ROOT / "standalone/context_search.py"
+)
+assert spec and spec.loader
+context_search = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(context_search)
+context_evidence = context_search.context_evidence
+interpret_context = context_search.interpret_context
+rank_context = context_search.rank_context
 
 
 @pytest.mark.parametrize(("query", "expected"), [
