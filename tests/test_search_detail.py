@@ -1041,7 +1041,7 @@ def test_compound_seed_preserves_available_exact_artist_mappings(monkeypatch):
         f"{APPLE}://artist/10", f"{APPLE}://artist/11",
     ]
     assert calls == [("music/search", {"search_query": "Eagles",
-                                      "media_types": ["artist"], "limit": 20,
+                                      "media_types": ["artist", "album", "track"], "limit": 20,
                                       "providers": ["library", APPLE]})]
 
 
@@ -1261,3 +1261,62 @@ def test_compound_seed_name_and_shared_mapping_rank_without_identity_merge(monke
     ]
     assert data["seeds"][0]["seed_library_mapping"] is True
     assert not data["seeds"][1].get("seed_library_mapping")
+
+
+
+def test_compound_seed_uses_scoped_catalog_credits_for_ambiguous_names(monkeypatch):
+    correct = item("artist", "2", name="Eagles")
+    other = item("artist", "1", name="The Eagles")
+    same_name = item("artist", "3", name="Eagles")
+    foreign_credit = {"name": "The Eagles", "uri": f"{ALEXIS}://artist/1"}
+    exact_credit = {"name": "Eagles", "uri": f"{APPLE}://artist/2"}
+    name_credit = {"name": "Eagles", "uri": f"{APPLE}://artist/Eagles"}
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        return {
+            "artists": [other, same_name, correct],
+            "albums": [
+                item("album", "1", name="Catalog album", artists=[exact_credit]),
+                item("album", "2", name="Other album", artists=[name_credit]),
+                item("album", "3", name="Foreign nested credit", artists=[foreign_credit]),
+                item("album", "4", ALEXIS, name="Foreign parent", artists=[foreign_credit]),
+                item("album", "5", name="Shared album", uri="library://album/5",
+                     artists=[{"name": "The Eagles", "uri": "library://artist/1"}]),
+            ],
+            "tracks": [
+                item("track", "1", name="Catalog song", artists=[exact_credit]),
+                item("track", "2", name="Other song", artists=[name_credit]),
+            ],
+        }
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_plan(PLAN_QUERY, "david", "apple", source=APPLE)
+    assert data["status"] == "choose_seed" and data["selected"] is None
+    assert [s["uri"] for s in data["seeds"]] == [
+        f"{APPLE}://artist/2", f"{APPLE}://artist/3", f"{APPLE}://artist/1",
+    ]
+    assert not data["items"] and not data["artists"]
+    assert calls == [("music/search", {"search_query": "Eagles",
+                                      "media_types": ["artist", "album", "track"], "limit": 20,
+                                      "providers": ["library", APPLE]})]
+
+
+def test_compound_seed_credit_scope_rejects_foreign_ids_and_parent_records():
+    raw = {"albums": [
+        item("album", "1", name="Selected account", artists=[
+            {"name": "Same name", "uri": f"{ALEXIS}://artist/1"},
+            {"name": "Name only", "uri": f"{APPLE}://artist/Name only"},
+            {"name": "Domain artist", "uri": "apple_music://artist/2"},
+            {"name": "Shared", "uri": "library://artist/2"},
+        ]),
+        item("album", "2", ALEXIS, name="Foreign", artists=[
+            {"name": "Foreign", "uri": f"{ALEXIS}://artist/1"},
+        ]),
+        item("album", "3", name="Library", uri="library://album/3"),
+    ]}
+    rows = server._plan_seed_credit_items(raw, APPLE, "album")
+    assert [r["uri"] for r in rows] == [f"{APPLE}://album/1"]
+    assert [a["name"] for a in rows[0]["artists"]] == ["Name only", "Domain artist"]
+    assert not server._plan_seed_credit_items({}, APPLE, "track")

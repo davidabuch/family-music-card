@@ -1,3 +1,9 @@
+## 0.2.100 — Corroborated compound artist selection
+
+- Reuse existing Search 2.0 artist relevance and album/song credit ranking for compound related-artist seed choices.
+- Gather artist, album and track candidates in one bounded selected-source search, using verified same-source native media credits only. Retain library links as a final tie-break; do not merge names or automatically select an artist.
+- Preserve source isolation, native seed selection, explicit playback, and ordinary search behavior.
+
 ## 0.2.99 — Provider-aware discovery relevance
 
 - Use Spotify's documented album release-year field and Apple album-specific retrieval phrasing before the existing genre/era and genre-only searches, under the same admission deadline.

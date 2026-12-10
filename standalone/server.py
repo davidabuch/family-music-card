@@ -36,7 +36,7 @@ try:
         rank_context,
         select_context_categories,
     )
-    from standalone.search_engine import SearchCache, canonical, enhanced_search, match_score, rank
+    from standalone.search_engine import SearchCache, enhanced_search, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
     from context_search import (
@@ -47,7 +47,7 @@ except ModuleNotFoundError:  # Direct execution inside the standalone App image.
         rank_context,
         select_context_categories,
     )
-    from search_engine import SearchCache, canonical, enhanced_search, match_score, rank
+    from search_engine import SearchCache, enhanced_search, rank
     from temporary_groups import Observation, TemporaryGroups
 
 ROOT = Path(__file__).resolve().parent
@@ -80,7 +80,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.99"
+APP_VERSION = "0.2.100"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -2064,6 +2064,31 @@ def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -
                             "returned" if ranked else "empty_or_unconfirmed")
 
 
+def _plan_seed_credit_items(raw: dict[str, Any], source: str,
+                            kind: str) -> list[dict[str, Any]]:
+    """Use same-source album/track credits as ranking hints, never identities."""
+    rows = raw.get(kind + "s")
+    if not isinstance(rows, list):
+        return []
+    prefixes = (source + "://artist/", source.split("--")[0] + "://artist/")
+    entries = []
+    for row in rows[:20]:
+        entry = _plan_native_item(row, source, kind)
+        if not entry:
+            continue
+        # A scoped native media record can supply a weak name-only credit.
+        # Reject explicitly foreign or library credits rather than letting
+        # the ordinary ranker normalize away their account distinction.
+        entry["artists"] = [
+            credit for credit in entry.get("artists", [])
+            if isinstance(credit.get("name"), str) and credit["name"].strip()
+            and (credit.get("uri") in (None, "") or
+                 (isinstance(credit["uri"], str) and credit["uri"].startswith(prefixes)))
+        ]
+        entries.append(entry)
+    return entries
+
+
 def search_plan(query: str, profile: str = "all", provider: str = "all",
                 source: str = "", seed: str = "", library: bool = False,
                 genre_id: str = "") -> dict[str, Any]:
@@ -2146,7 +2171,8 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
     try:
         # Global MA search suppresses library-mapped artist identities. Restore
         # only explicitly available mappings for the selected native instance.
-        raw = client.command("music/search", search_query=plan["artist"], media_types=["artist"],
+        raw = client.command("music/search", search_query=plan["artist"],
+                             media_types=["artist", "album", "track"],
                              limit=20, providers=["library", source])
         if not isinstance(raw, dict) or not isinstance(raw.get("artists"), list):
             raise MAError("Unexpected artist seed response")
@@ -2166,14 +2192,17 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
             existing = by_uri.setdefault(entry["uri"], entry)
             if linked:
                 existing["seed_library_mapping"] = True
-        name = canonical(plan["artist"])
-        # Same-name identities remain distinct. A verified shared-library
-        # mapping only breaks ties in name relevance; never auto-select a seed.
-        result["seeds"] = sorted(
-            by_uri.values(),
-            key=lambda x: (match_score(name, x["name"]), bool(x.get("seed_library_mapping"))),
-            reverse=True,
-        )
+        # Reuse the established Search 2.0 name/credit relevance rules.
+        # Preserve linked library evidence as a final stable tie-break.
+        # Only exact-source native media can contribute ranking credits;
+        # no automatic seed selection, correction or new provider call.
+        ranked = rank(plan["artist"], {
+            "artists": sorted(by_uri.values(),
+                              key=lambda x: bool(x.get("seed_library_mapping")), reverse=True),
+            "albums": _plan_seed_credit_items(raw, source, "album"),
+            "tracks": _plan_seed_credit_items(raw, source, "track"),
+        }, 20, allow_correction=False)
+        result["seeds"] = ranked["artists"]
         result["status"] = "choose_seed" if result["seeds"] else "empty_or_unconfirmed"
     except (MAError, TimeoutError, ValueError, OSError):
         result["status"] = "request_failed"
