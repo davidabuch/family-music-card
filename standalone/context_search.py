@@ -133,6 +133,10 @@ def _contains_phrase(text: str, phrase: str) -> bool:
 def _match_facet(facet: dict[str, str], title: str, category: str) -> dict[str, str] | None:
     aliases = LEXICONS[facet["kind"]][facet["concept"]]
     exact = facet["value"]
+    # A direct negative title is not repaired by a broader category name.
+    if any(_contains_phrase(title, negation + " " + alias)
+           for negation in NEGATIVE - {"only"} for alias in aliases):
+        return None
     # Title evidence beats selected category evidence. Exact phrase beats alias.
     for origin, value in (("title", title), ("category", category)):
         if _contains_phrase(value, exact):
