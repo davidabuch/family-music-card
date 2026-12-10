@@ -55,6 +55,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         const eraRequests=[];
         const genreRequests=[];
         const curatedRequests=[];
+        const planRequests=[];
         let holdArtistDiscovery = false;
         let releaseArtistDiscovery = null;
         await page.addInitScript(()=>{
@@ -71,6 +72,30 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/info")json={frontend:"standalone",version:"test"};
           if(url.pathname==="/api/state")json={players:[{player_id:"fixture",name:"Test speaker",state:"idle",available:true}],queues:[]};
           if(url.pathname==="/api/play"){playRequests.push(route.request().postDataJSON());json={accepted:true};}
+          if(url.pathname==="/api/search-plan"){
+            const q=url.searchParams.get("q"),profile=url.searchParams.get("profile"),provider=url.searchParams.get("provider");
+            const id=url.searchParams.get("source"),seed=url.searchParams.get("seed");
+            const sources=[{id:"apple_music--fixture",label:"Apple Music · David",supported:true},
+              {id:"spotify--fixture",label:"Spotify · David",supported:false}];
+            const source=sources.find(s=>s.id===id)||null;
+            const anchor={uri:"apple_music--fixture://artist/seed",name:"Eagles",media_type:"artist"};
+            const artist={uri:"apple_music--fixture://artist/related",name:"Related Artist",media_type:"artist"};
+            const active=!!seed&&!!source?.supported;
+            planRequests.push({q,profile,provider,id,seed});
+            json={query:q,profile,provider,sources,source,plan:{state:"structured",
+              facets:[{kind:"genre",value:"acoustic rock",concept:"acoustic rock"},
+                {kind:"mood",value:"mellow",concept:"relaxing"}],artist:"Eagles",
+              era:{from:1970,to:1979},route:"related_albums"},
+              seeds:source?.supported&&!seed?[anchor]:[],selected:active?anchor:null,
+              artists:active?[artist]:[],sections:active?[{uri:artist.uri,name:artist.name,
+                status:"returned",count:1,scanned:3,unknown_year:1,outside_era:1,other_release:0}]:[],
+              items:active?[{uri:"apple_music--fixture://album/related",name:"Related Album",
+                media_type:"album",year:1976,related_artists:[artist],
+                plan_evidence:{matched:[{kind:"era",value:"1970–1979",origin:"release_year",phrase:"1976"},
+                  {kind:"relation",value:"Eagles",origin:"native_relation",phrase:"Provider similar artist"}],
+                  missing:[{kind:"genre",value:"acoustic rock"},{kind:"mood",value:"mellow"}]}}]:[],
+              status:!source?"choose_source":!source.supported?"relation_unsupported":active?"returned":"choose_seed"};
+          }
           if(url.pathname==="/api/search-curated"){
             const q=url.searchParams.get("q"),mode=url.searchParams.get("mode");
             const id=url.searchParams.get("source"),category=url.searchParams.get("category");
@@ -473,6 +498,28 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator(".curated-intent").waitFor({state:"detached"});
         await page.waitForFunction(()=>document.querySelector("#searchBody [data-search-kind]")!==null);
         assert.ok(catalogRequests.includes("relaxing jazz for dinner"));
+        assert.equal(playRequests.length,playCount);
+        await page.locator("#clearSearch").click();
+        await page.locator("#searchInput").fill("mellow acoustic rock from the 1970s similar to Eagles");
+        await page.locator(".plan-facets").filter({hasText:"release era: 1970–1979"}).waitFor();
+        assert.equal(planRequests.at(-1).profile,"david");
+        assert.equal(planRequests.at(-1).id,"");
+        await page.locator("[data-plan-source]").filter({hasText:"Spotify"}).click();
+        await page.locator(".detail-notice").filter({hasText:"No account was substituted"}).waitFor();
+        assert.equal(planRequests.at(-1).id,"spotify--fixture");
+        await page.locator("[data-plan-source]").filter({hasText:"Apple Music"}).click();
+        await page.locator('#searchBody [data-search-kind="artists"] .playable').first().waitFor();
+        assert.equal(planRequests.at(-1).seed,"");
+        await page.locator('#searchBody [data-search-kind="artists"] .playable').first().click();
+        await page.locator(".plan-sections").filter({hasText:"1 of 3 scanned"}).waitFor();
+        assert.equal(planRequests.at(-1).seed,"apple_music--fixture://artist/seed");
+        await page.locator(".plan-evidence").filter({hasText:"Unconfirmed: acoustic rock, mellow"}).waitFor();
+        await page.locator('#searchBody [data-search-kind="albums"] .playable').first().waitFor();
+        assert.equal(playRequests.length,playCount);
+        await page.locator("#literalSearch").click();
+        await page.locator(".plan-intent").waitFor({state:"detached"});
+        await page.waitForFunction(()=>document.querySelector("#searchBody [data-search-kind]")!==null);
+        assert.ok(catalogRequests.includes("mellow acoustic rock from the 1970s similar to Eagles"));
         assert.equal(playRequests.length,playCount);
         // Restore Everyone before continuing the existing short-input scope tests.
         await page.locator("#searchOptions > summary").click();
