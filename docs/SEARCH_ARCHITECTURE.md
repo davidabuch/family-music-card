@@ -164,3 +164,21 @@ no guessing, automatic playback or retry of playback. Explicit Play song, Play
 album, and track row buttons use existing playback gateway. Playlist/radio search
 and all non-search playback behavior remain unchanged. Track list capped at 200;
 MA may internally update cached library track numbering during album_tracks.
+
+## Artist catalog browsing
+An artist tap opens the same detail shell with a native artist listing instead
+of resubmitting a name query. Verify the exact artist using music/item_by_uri;
+use music/artists/artist_albums and top_tracks (artist_tracks for the saved
+library). Offer only exact, unambiguous, available mapped artist identities
+within the selected family/service scope. Everyone's saved artist defaults to
+the first verified catalog choice in existing profile configuration order, with
+that source and owner explicitly displayed; Saved library remains selectable.
+No speculative artist identity or account substitution. The native artist
+relation determines association; Apple may return name-based credit pseudo-URIs
+which are not used as lookup IDs. Listing entries require exact selected-source
+mappings; library listings retain library URIs. Preserve provider order within
+release-type groups and exact editions. Limits: 200 albums, 50 songs; label
+limited/empty/unconfirmed/failed responses; no claim of complete discography.
+Nested album/song review retains the artist context and scroll position. Back
+returns to artist then search. No playback on browsing. Admission refusals may
+retry twice; no retry of playback. Related artists are a separate feature.

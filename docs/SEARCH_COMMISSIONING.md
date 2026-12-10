@@ -240,3 +240,19 @@ Beatles 1 library tracks (some flagged unavailable). New read-only detail
 endpoint verifies selected account and album identity before offering play;
 no title guess or queue mutation. Added scoped unit and WebKit regression
 coverage. CI, deployment and actual iPhone confirmation pending.
+
+## 0.2.84 release
+PR #135 merged ffd7f46506e8e22170375b8644b0c31fe54f785e, tree
+b29e65ce5e71aff87251e8d70e1cf898f8dea608; CI 48579315641 green. App deployed
+idle; 19 players. Live Apple Abbey Road 2019 Mix 17 tracks, Apple song
+18 Remastered tracks with selected song, Spotify 17 tracks with selected song;
+shared Beatles 1 27 returned tracks, 18 reported unavailable. No play stimulus.
+
+## 0.2.85 artist catalog candidate
+Native read-only MA Beatles probe: Spotify artist 3WrFJ7ztbogyGnTHbHJFl2,
+42 albums and 10 top tracks; Apple artist 136975, 74 albums and 10 top tracks.
+Shared artist library/40 maps Apple David and Alexis to 136975; another
+name-only Apple mapping is not a valid catalog ID. Native Apple credits may
+use name pseudo-URIs. Implemented verified source selection and native artist
+relations, nested review and album category grouping. Completeness and actual
+playback unverified. CI/deployment/live acceptance pending.

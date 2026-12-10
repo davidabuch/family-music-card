@@ -1,3 +1,13 @@
+## 0.2.85 — Artist catalog and discography
+
+- Open a dedicated artist page with artwork, native top songs, album editions,
+  singles and EPs, compilations and other returned releases.
+- Browse the selected native catalog or a verified linked source. A saved
+  artist can open its linked streaming catalog without a name-based search.
+- Open an album or song from the artist page for review, then return to the
+  same artist/source and scroll position. No playback until explicitly requested.
+- Preserve exact account scope and label failed, limited, or unconfirmed listings.
+
 ## 0.2.84 — Search clear and review before playback
 
 - Clear the search field and results in one tap; cancel obsolete requests,
