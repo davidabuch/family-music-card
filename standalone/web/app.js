@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.90";
+const APP_VERSION = "0.2.91";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1707,6 +1707,7 @@ function showGenreResults(data,intent) {
     choose_genre:"Choose a matching music genre.",
     empty_or_unconfirmed:selected ? "No matching library entries returned for this selection." : "No matching populated music genres returned.",
     request_failed:"Genre lookup unavailable. Try again.",
+    unverified_taxonomy:"The library returned genre entries, but their music taxonomy or identity could not be verified.",
     limited:"Showing a bounded subset; some entries or matches may be missing."
   };
   const note = !intent.seed && supported ? "Enter a genre name." : notes[status] || "";
@@ -1730,6 +1731,7 @@ function showGenreResults(data,intent) {
     ' · Shared Music Assistant library associations, not a full streaming catalog or personal favorites.</p>' +
     '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>' +
     (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') +
+    (data?.limited && !selected && choices.length ? '<p class="detail-notice">Some genre entries were omitted or the listing limit was reached.</p>' : '') +
     (genreButtons ? '<div class="artist-sources" aria-label="Music genres">' + genreButtons + '</div>' : '') +
     (typeButtons ? '<div class="artist-sources" aria-label="Genre result types">' + typeButtons + '</div>' : '') +
     evidence +

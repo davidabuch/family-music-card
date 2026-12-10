@@ -64,7 +64,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.90"
+APP_VERSION = "0.2.91"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1228,27 +1228,35 @@ def search_genre(query: str, profile: str = "all", provider: str = "all",
     seen: set[str] = set()
     choices = result["choices"]
     result["limited"] = len(rows) > 25
+    result["taxonomy_evidence"] = {"received": len(rows), "rejected": 0, "verified": 0}
+    evidence = result["taxonomy_evidence"]
     for raw in rows[:25]:
         if not isinstance(raw, dict) or raw.get("media_type") != "genre":
+            evidence["rejected"] += 1
             continue
-        # The native query is restricted to music; reject conflicting
-        # taxonomy metadata and unverifiable non-library identities.
-        if raw.get("content_type", "music") != "music":
+        # MA 2.10.15 stores music/general content_type as SQL NULL.
+        # The upstream query explicitly selects music; still reject a
+        # conflicting spoken-word taxonomy or unverifiable identity.
+        if raw.get("content_type") not in (None, "music"):
+            evidence["rejected"] += 1
             continue
         uri = raw.get("uri", "")
         match = re.fullmatch(r"library://genre/([1-9][0-9]{0,9})",
                              uri if isinstance(uri, str) else "")
         name = raw.get("name")
         if not match or not isinstance(name, str) or not name.strip():
+            evidence["rejected"] += 1
             continue
         ident = match[1]
         if ident in seen:
             continue
         seen.add(ident)
         choices.append({"id": ident, "name": name[:160]})
+    evidence["verified"] = len(choices)
+    result["limited"] = result["limited"] or evidence["rejected"] > 0
     if not genre_id:
         if not choices:
-            result["status"] = "empty_or_unconfirmed"
+            result["status"] = "unverified_taxonomy" if rows else "empty_or_unconfirmed"
         return result
     chosen = next((g for g in choices if g["id"] == genre_id), None)
     if chosen is None:
