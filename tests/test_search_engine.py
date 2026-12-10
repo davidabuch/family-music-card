@@ -274,3 +274,107 @@ def test_unknown_rating_never_bridges_conflicting_known_ratings():
         result = rank("Hotel California", {"tracks": items}, 40)
         assert len(result["tracks"]) == 3
         assert all("search_sources" not in item for item in result["tracks"])
+
+
+def test_search_cache_is_scoped_bounded_and_expiring():
+    now = [0.0]
+    cache = server.SearchCache(ttl=30, max_entries=2, clock=lambda: now[0])
+    calls = []
+
+    def load():
+        calls.append(len(calls))
+        return {"tracks": [media("track/1", "Song")], "search_meta": {"status": "results"}}
+
+    david = ("Song", "spotify", "david", 40)
+    other = ("Song", "spotify", "kaelah", 40)
+    first = cache.get_or_load(david, load)
+    assert first["search_meta"]["cache"] == "miss"
+    first["tracks"][0]["name"] = "Mutated"
+    now[0] = 2.0
+    hit = cache.get_or_load(david, load)
+    assert hit["search_meta"]["cache"] == "hit"
+    assert hit["search_meta"]["cache_age_ms"] == 2000
+    assert hit["tracks"][0]["name"] == "Song"
+    assert cache.get_or_load(other, load)["search_meta"]["cache"] == "miss"
+    assert len(calls) == 2
+    cache.get_or_load(("Song", "apple", "david", 40), load)
+    assert len(cache._entries) == 2
+    assert cache.get_or_load(david, load)["search_meta"]["cache"] == "miss"
+    now[0] = 32.0
+    assert cache.get_or_load(david, load)["search_meta"]["cache"] == "miss"
+
+
+def test_search_cache_does_not_store_partial_empty_or_oversized():
+    cache = server.SearchCache(max_bytes=400)
+    key = ("Song", "all", "all", 40)
+    for response in (
+        {"tracks": [], "search_meta": {"status": "results"}},
+        {"tracks": [media("track/1", "Song")], "search_meta": {"status": "partial"}},
+        {"tracks": [media("track/1", "x" * 500)], "search_meta": {"status": "results"}},
+    ):
+        assert cache.get_or_load(key, lambda: response)["search_meta"]["cache"] == "miss"
+        assert not cache._entries
+
+
+def test_cached_gateway_uses_exact_profile_scope(monkeypatch):
+    monkeypatch.setattr(server, "SEARCH_CACHE", server.SearchCache())
+    calls = []
+
+    def search(query, provider, limit, profile):
+        calls.append((query, provider, limit, profile))
+        return {"artists": [media("artist/1", profile)], "search_meta": {"status": "results"}}
+
+    monkeypatch.setattr(server, "search_v2", search)
+    for profile in ("david", "kaelah", "david"):
+        response = server.cached_search_v2("Eagles", "spotify", profile=profile)
+        assert response["artists"][0]["name"] == profile
+    assert len(calls) == 2
+
+
+def test_concurrent_identical_searches_share_one_load():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import monotonic, sleep
+
+    cache = server.SearchCache()
+    entered, release = Event(), Event()
+    calls = []
+
+    def load():
+        calls.append(1)
+        entered.set()
+        assert release.wait(5)
+        return {"artists": [media("artist/1", "Eagles")], "search_meta": {"status": "results"}}
+
+    key = ("Eagles", "all", "all", 40)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(cache.get_or_load, key, load)
+        assert entered.wait(5)
+        second = pool.submit(cache.get_or_load, key, load)
+        deadline = monotonic() + 2
+        while not second.running() and monotonic() < deadline:
+            sleep(0.001)
+        release.set()
+        results = [first.result(timeout=5), second.result(timeout=5)]
+    assert len(calls) == 1
+    assert results[0]["search_meta"]["cache"] == "miss"
+    assert results[1]["search_meta"]["cache"] in ("coalesced", "hit")
+    assert results[0]["artists"] == results[1]["artists"]
+
+
+def test_failed_search_releases_pending_key():
+    import pytest
+
+    cache = server.SearchCache()
+    key = ("Eagles", "all", "all", 40)
+
+    def fail():
+        raise RuntimeError("upstream unavailable")
+
+    with pytest.raises(RuntimeError):
+        cache.get_or_load(key, fail)
+    assert not cache._pending
+    result = cache.get_or_load(key, lambda: {
+        "artists": [media("artist/1", "Eagles")], "search_meta": {"status": "results"}
+    })
+    assert result["search_meta"]["cache"] == "miss"

@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.74";
+const APP_VERSION = "0.2.75";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -10,6 +10,7 @@ const state = {
   searchType: localStorage.getItem("family-music-search-engine") === "legacy" ? "albums" : "all",
   searchProfile: localStorage.getItem("family-music-search-profile") || "all",
   searchRequestId: 0,
+  searchController: null,
   searchResults: null,
   artistFilter: null,
   favoritesProvider: "all",
@@ -248,6 +249,10 @@ function showToast(message, timeout = 1600) {
 }
 
 function setView(view) {
+  if (state.view === "search" && view !== "search" && state.searchController) {
+    cancelSearch();
+    $("#searchBody").innerHTML = "";
+  }
   state.view = view;
   document.querySelectorAll(".view").forEach((node) => node.classList.remove("active"));
   document.querySelectorAll(".tabbar button").forEach((node) => node.classList.remove("active"));
@@ -1080,25 +1085,37 @@ function syncSearchType() {
   });
 }
 
+function cancelSearch() {
+  ++state.searchRequestId;
+  state.searchController?.abort();
+  state.searchController = null;
+}
+
 async function runSearch() {
+  cancelSearch();
+  state.searchResults = null;
   const query = $("#searchInput").value.trim();
   if (!query) {
-    ++state.searchRequestId;
-    state.searchResults = null;
     $("#searchBody").innerHTML = "";
     return;
   }
   if (state.artistFilter && searchArtistKey(query) !== searchArtistKey(state.artistFilter)) state.artistFilter = null;
   const body = $("#searchBody");
-  const requestId = ++state.searchRequestId;
+  const requestId = state.searchRequestId;
+  const controller = new AbortController();
+  state.searchController = controller;
   body.innerHTML = '<div class="empty">Searching…</div>';
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}&engine=${state.searchEngine}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}&engine=${state.searchEngine}`, {signal: controller.signal});
     if (requestId !== state.searchRequestId) return;
     state.searchResults = data;
     showSearchResults();
   } catch (error) {
-    if (requestId === state.searchRequestId) body.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+    if (requestId === state.searchRequestId && !controller.signal.aborted) {
+      body.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+    }
+  } finally {
+    if (state.searchController === controller) state.searchController = null;
   }
 }
 
@@ -1730,7 +1747,7 @@ function wire() {
   });
   document.querySelectorAll(".favorite-provider").forEach((button)=>button.addEventListener("click",()=>{state.favoritesProvider=button.dataset.favoriteProvider;document.querySelectorAll(".favorite-provider").forEach((n)=>{n.classList.toggle("active",n===button);n.setAttribute("aria-pressed",String(n===button));});showFavorites();}));
   $("#searchInput").addEventListener("input", () => {
-    ++state.searchRequestId;
+    cancelSearch();
     state.searchResults = null;
     $("#searchBody").innerHTML = "";
     if (state.artistFilter && searchArtistKey($("#searchInput").value) !==

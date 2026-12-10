@@ -67,3 +67,23 @@ Pre-release metadata probe: matching MTV 1994 ISRC USWWW0202466, 432s, same
 version; Apple explicit=null, Spotify explicit=false. MA 2.10.15 Apple parser
 sets explicit only when contentRating is present. Added conservative unknown-rating
 compatibility and regression tests; no source metadata rewritten.
+
+## 0.2.74 live verification
+PR #125 merged f2bd749d05646c53a56560d32e5008d47b09d2d0; tested candidate
+0c600e4b4c54b424ac657a59d1478667155aa00d and merge tree
+63f125754666261459a81c9b75d072cfc3fc63df matched. CI run 48477172660 green.
+Supervisor and live /api/info and /api/health verified 0.2.74, 19 players.
+Hotel California Eagles: V2 returned 24 track cards; legacy returned 39 tracks
+(separate request, different library inclusion). V2 MTV 1994 recording grouped
+Apple Music and Spotify (same ISRC, 432s); 2013 Remaster grouped 10 sources;
+studio recording grouped 4. Different live performances and version conflicts
+remained separate. Eagles and The Eagles retained correct Top Result; David Spotify
+returned correct artist and one track, with existing account completeness warning.
+Eagles 33 track cards retained 38 source URIs; The Eagles 32 cards retained 38.
+Backend recording grouping HA OBSERVED. Actual iOS source-choice interaction and
+physical playback NOT RUN. No playback stimulus or MA configuration changes.
+
+## 0.2.75 latency candidate
+Bounded cache, in-flight sharing, search admission, browser abort and timing
+metadata implemented. Cold upstream latency and progressive delivery outstanding.
+Candidate CI and live measurements pending.

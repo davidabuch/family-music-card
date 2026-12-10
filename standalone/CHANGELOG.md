@@ -1,3 +1,12 @@
+## 0.2.75 — Search latency and isolation commissioning
+
+- Bounded 30-second process-local search cache scoped to exact query, profile,
+  provider and limit. Empty and explicitly partial results are not cached.
+- Concurrent identical searches share work. Two-search admission protects
+  other API operations. Browser cancellation prevents obsolete rendering.
+- Origin and upstream timings exposed for commissioning. Cancellation does
+  not guarantee that an already dispatched upstream request stops.
+
 ## 0.2.74 — Recording and edition identity commissioning
 
 - Consolidate recordings only when authoritative ISRC and compatible version, artist,

@@ -27,3 +27,7 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
 - Recording consolidation requires authoritative identity and compatible metadata;
   all original sources remain explicitly selectable, distinct recordings/editions
   remain separate, and favorites/recents/legacy playback remain unchanged.
+
+- Cache hits under 150 ms at origin, bounded memory and admission, no empty or
+  explicitly partial cache entries, no cross-profile reuse or stale rendering.
+  Cold search under 1 second remains a target; measure origin independently.

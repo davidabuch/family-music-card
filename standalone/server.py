@@ -24,10 +24,10 @@ from typing import Any
 from xml.etree import ElementTree
 
 try:
-    from standalone.search_engine import enhanced_search
+    from standalone.search_engine import SearchCache, enhanced_search
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
-    from search_engine import enhanced_search
+    from search_engine import SearchCache, enhanced_search
     from temporary_groups import Observation, TemporaryGroups
 
 ROOT = Path(__file__).resolve().parent
@@ -41,6 +41,8 @@ MAX_MA_RESPONSE_BYTES = 8 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 15
 MAX_CONCURRENT_REQUESTS = 6
 API_REQUEST_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+SEARCH_REQUEST_SLOTS = threading.BoundedSemaphore(2)
+SEARCH_CACHE = SearchCache()
 ARTWORK_CACHE_TTL = 3600
 ARTWORK_CACHE_MAX_BYTES = 24 * 1024 * 1024
 ARTWORK_CACHE: dict[str, tuple[float, str, bytes]] = {}
@@ -57,7 +59,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.74"
+APP_VERSION = "0.2.75"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1043,16 +1045,25 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
                  if profile != "all" else sorted(domains))
     kinds = ("artists", "albums", "tracks", "playlists", "radio")
 
+    upstream_calls = 0
+    upstream_ms = 0.0
+
     def retrieve(term: str) -> dict[str, Any]:
+        nonlocal upstream_calls, upstream_ms
         if not providers:
             return {kind: [] for kind in kinds}
         # MA 2.10.15 suppresses mapped provider results even when the library
         # is omitted from the search. Explicitly include those library items.
-        raw = client.command(
-            "music/search", search_query=term,
-            media_types=["artist", "album", "track", "playlist", "radio"],
-            limit=limit, providers=["library", *providers],
-        )
+        started = time.monotonic()
+        upstream_calls += 1
+        try:
+            raw = client.command(
+                "music/search", search_query=term,
+                media_types=["artist", "album", "track", "playlist", "radio"],
+                limit=limit, providers=["library", *providers],
+            )
+        finally:
+            upstream_ms += (time.monotonic() - started) * 1000
         if not isinstance(raw, dict):
             raise MAError("Unexpected search response")
         result: dict[str, list[dict[str, Any]]] = {kind: [] for kind in kinds}
@@ -1090,11 +1101,22 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
         return result
 
     result = enhanced_search(query, retrieve, limit, (MAError, TimeoutError))
+    result["search_meta"].update({"upstream_calls": upstream_calls,
+                                  "upstream_ms": round(upstream_ms)})
     if profile != "all":
         # MA selects one streaming account per domain before instance filtering.
         # The returned catalog may be incomplete even when the HTTP call succeeds.
         result["search_meta"]["account_catalog_may_be_incomplete"] = True
     return result
+
+
+def cached_search_v2(query: str, provider: str = "all", limit: int = 40,
+                     profile: str = "all") -> dict[str, Any]:
+    """Do not share cache entries across query, profile, provider or limit."""
+    key = (query, provider, profile, limit)
+    return SEARCH_CACHE.get_or_load(
+        key, lambda: search_v2(query, provider, limit, profile)
+    )
 
 
 def resolve_sonos_artwork(players: list[dict[str, Any]]) -> None:
@@ -1330,12 +1352,21 @@ class Handler(BaseHTTPRequestHandler):
         return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
 
     def do_GET(self) -> None:  # noqa: N802
-        if not self._acquire_request_slot():
+        is_search = urllib.parse.urlsplit(self.path).path == "/api/search"
+        if is_search and not SEARCH_REQUEST_SLOTS.acquire(timeout=0.25):
+            self._send_json({"error": "Search is busy; try again shortly"},
+                            HTTPStatus.SERVICE_UNAVAILABLE)
             return
         try:
-            self._do_GET()
+            if not self._acquire_request_slot():
+                return
+            try:
+                self._do_GET()
+            finally:
+                API_REQUEST_SLOTS.release()
         finally:
-            API_REQUEST_SLOTS.release()
+            if is_search:
+                SEARCH_REQUEST_SLOTS.release()
 
     def _do_GET(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
@@ -1430,7 +1461,7 @@ class Handler(BaseHTTPRequestHandler):
                 profile = query.get("profile", ["all"])[0]
                 engine = query.get("engine", ["legacy"])[0]
                 if engine == "2":
-                    self._send_json(search_v2(term, provider, profile=profile))
+                    self._send_json(cached_search_v2(term, provider, profile=profile))
                 elif engine == "legacy":
                     self._send_json(search(term, provider, profile=profile))
                 else:

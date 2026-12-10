@@ -500,3 +500,12 @@ test('search recording source choices preserve original URIs and escape labels',
   assert.match(markup,/Apple Music · &lt;Live&gt;/);
   assert.match(markup,/Live On MTV, 1994/);
 });
+
+
+test('search cancellation aborts obsolete requests and advances request identity', () => {
+  const {run} = standalone();
+  run('state.searchController = new AbortController(); state.oldController = state.searchController; state.searchRequestId = 3; cancelSearch()');
+  assert.equal(run('state.oldController.signal.aborted'),true);
+  assert.equal(run('state.searchController'),null);
+  assert.equal(run('state.searchRequestId'),4);
+});

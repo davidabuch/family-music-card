@@ -48,3 +48,12 @@ MA Apple Music omits contentRating for some recordings. For otherwise matching
 identities, unknown rating may group with non-explicit only when no known explicit
 copy exists in the candidate set. The source rating is never inferred or rewritten.
 Known explicit, non-explicit and unknown remain separate in a conflicting set.
+
+## Latency foundation
+Process-local exact-query cache: 30 seconds, 64 entries, 8 MiB serialized.
+Keys include profile, provider and limit. No persistent query history, no
+cross-profile reuse, no empty or explicitly partial cache entries. MA may omit
+provider failures. Two HTTP searches maximum enter the shared six-slot pool.
+Identical V2 searches share a pending result. Browser cancellation prevents
+obsolete rendering, not guaranteed upstream cancellation. Metadata separates
+origin and MA timings. Typeahead remains gated on further work.
