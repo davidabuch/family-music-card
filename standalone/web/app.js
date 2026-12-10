@@ -251,6 +251,11 @@ function showToast(message, timeout = 1600) {
 }
 
 function setView(view) {
+  const enteringSearch = state.view !== "search" && view === "search";
+  if (state.view === "search" && view !== "search") {
+    $("#searchInput").blur?.();
+    closeSearchOptions();
+  }
   if (state.view === "search" && view !== "search" && (state.searchController || state.searchPreviewTimer)) {
     cancelSearch();
     $("#searchBody").innerHTML = "";
@@ -266,7 +271,15 @@ function setView(view) {
       void loadFavorites();
     }
   }
-  if (view === "search") syncSearchPreferences();
+  syncSearchViewport();
+  if (view === "search") {
+    syncSearchPreferences();
+    syncSearchScope();
+    if (enteringSearch) {
+      closeSearchOptions();
+      scrollSearchToTop();
+    }
+  }
   if (view === "recents") loadRecents();
   if (view === "wholehouse") renderWholeHouse();
 }
@@ -999,7 +1012,7 @@ function openSearchArtist(artist) {
   state.artistFilter = artist.name;
   state.searchType = "albums";
   syncSearchType();
-  runSearch();
+  void submitSearch();
 }
 
 function searchAvailabilityLabel(item) {
@@ -1055,7 +1068,7 @@ function applySearchCorrection(data) {
   state.artistFilter = null;
   state.searchType = "all";
   syncSearchType();
-  void runSearch();
+  void submitSearch();
 }
 
 const SEARCH_PREFERENCE_PROFILES = new Set(["david", "kaelah", "alexis"]);
@@ -1151,6 +1164,7 @@ function syncSearchPreferences() {
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
+  const preview = data.search_meta?.stage === "library";
   const profile = state.searchProfile;
   const epoch = state.searchPreferenceEpoch;
   const prefs = state.searchEngine === "2" ? readSearchPreferences(profile) : {enabled:false, entries:[]};
@@ -1172,7 +1186,7 @@ function showSearchResults() {
     for (const kind of ["tracks", "artists", "albums", "playlists", "radio"]) {
       const items = ranked(kind, data[kind] || []).filter(item =>
         !(top?.kind === kind && item.uri === top.item?.uri));
-      add(titles[kind], kind, items.slice(0, 6), kind === "tracks");
+      add(titles[kind], kind, items.slice(0, 6), preview || kind === "tracks");
     }
   } else {
     const key = SEARCH_TYPES[state.searchType] || "albums";
@@ -1181,15 +1195,14 @@ function showSearchResults() {
       items = items.filter(item => (item.artists || []).some(artist =>
         searchArtistKey(artist.name) === searchArtistKey(state.artistFilter)));
     }
-    add(titles[key] + " (" + items.length + ")", key, items);
+    add(titles[key] + " (" + items.length + ")", key, items, preview || key === "tracks");
   }
-  const preview = data.search_meta?.stage === "library";
   const notice = preview
     ? '<div class="favorites-profile-note">' + (data.search_meta.full_failed
       ? "Library matches only · catalog unavailable. Tap Search to retry."
       : data.search_meta.full_pending
-        ? "Library matches · searching Apple Music and Spotify…"
-        : "Library matches · tap Search for the full catalog.") + '</div>'
+        ? "Library matches · searching catalog…"
+        : "Library matches · Search for full catalog.") + '</div>'
     : data.search_meta?.status === "partial"
     ? '<div class="empty">Some results may be missing. Try again in a moment.</div>'
     : data.search_meta?.account_catalog_may_be_incomplete
@@ -1212,12 +1225,59 @@ function showSearchResults() {
   });
 }
 
+function syncSearchScope() {
+  const profiles = {all:"Everyone", david:"David", kaelah:"Kaelah", alexis:"Alexis"};
+  const providers = {all:"All services", apple:"Apple Music", spotify:"Spotify"};
+  const types = {all:"All types", artists:"Artists", albums:"Albums", songs:"Songs",
+    playlists:"Playlists", radio:"Stations"};
+  $("#searchScope").textContent = [
+    profiles[state.searchProfile] || "Unknown profile",
+    providers[state.provider] || "Unknown service",
+    types[state.searchType] || "Unknown type",
+  ].join(" · ");
+}
+
+function closeSearchOptions() {
+  $("#searchOptions").open = false;
+}
+
+function scrollSearchToTop() {
+  $("#searchScroll").scrollTop = 0;
+}
+
+function syncSearchViewport() {
+  const root = document.documentElement;
+  const active = state.view === "search";
+  root.classList?.toggle("search-view-active", active);
+  const viewport = window.visualViewport;
+  // Do not force a pinch-zoomed viewport into the unzoomed layout.
+  const usable = active && viewport && Math.abs(viewport.scale - 1) < 0.02 &&
+    Number.isFinite(viewport.height) && viewport.height > 0;
+  if (usable) {
+    root.style?.setProperty("--search-viewport-height", Math.round(viewport.height) + "px");
+    root.style?.setProperty("--search-viewport-top", Math.max(0, Math.round(viewport.offsetTop || 0)) + "px");
+  } else {
+    root.style?.removeProperty("--search-viewport-height");
+    root.style?.removeProperty("--search-viewport-top");
+  }
+  root.classList?.toggle("search-keyboard-open", !!usable &&
+    root.clientHeight - viewport.height > 100);
+}
+
+function submitSearch() {
+  closeSearchOptions();
+  scrollSearchToTop();
+  $("#searchInput").blur?.();
+  return runSearch();
+}
+
 function syncSearchType() {
   document.querySelectorAll(".search-type").forEach((button) => {
     const active = button.dataset.type === state.searchType;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   });
+  syncSearchScope();
 }
 
 function cancelSearch() {
@@ -1856,7 +1916,7 @@ function startVoiceSearch() {
     if (transcript) {
       input.value = transcript;
       status.textContent = "Recognized " + transcript + ". Searching.";
-      runSearch();
+      void submitSearch();
     }
   };
   recognition.onerror = (event) => {
@@ -1881,6 +1941,17 @@ function startVoiceSearch() {
 function wire() {
   syncSearchType();
   syncSearchPreferences();
+  window.visualViewport?.addEventListener("resize", syncSearchViewport);
+  window.visualViewport?.addEventListener("scroll", syncSearchViewport);
+  window.addEventListener?.("resize", syncSearchViewport);
+  $("#searchInput").addEventListener("focus", () => {
+    closeSearchOptions();
+    scrollSearchToTop();
+    syncSearchViewport();
+  });
+  $("#searchOptions").addEventListener("toggle", () => {
+    if ($("#searchOptions").open) $("#searchInput").blur?.();
+  });
   $("#personalizeSearch").addEventListener("change", () => {
     ++state.searchPreferenceEpoch;
     const enabled = $("#personalizeSearch").checked;
@@ -1917,6 +1988,7 @@ function wire() {
       ++state.searchPreferenceEpoch;
       state.searchProfile = button.dataset.searchProfile;
       syncSearchPreferences();
+      syncSearchScope();
       localStorage.setItem("family-music-search-profile", state.searchProfile);
       document.querySelectorAll(".search-profile").forEach((node)=>{
         node.classList.toggle("active", node === button);
@@ -1926,7 +1998,15 @@ function wire() {
       if ($("#searchInput").value.trim()) runSearch();
     });
   });
-  document.querySelectorAll(".provider").forEach((button)=>button.addEventListener("click",()=>{state.provider=button.dataset.provider;document.querySelectorAll(".provider").forEach((n)=>{n.classList.toggle("active",n===button);n.setAttribute("aria-pressed",String(n===button));});if($("#searchInput").value.trim())runSearch();}));
+  document.querySelectorAll(".provider[data-provider]").forEach((button)=>button.addEventListener("click",()=>{
+    state.provider=button.dataset.provider;
+    document.querySelectorAll(".provider[data-provider]").forEach((n)=>{
+      n.classList.toggle("active",n===button);
+      n.setAttribute("aria-pressed",String(n===button));
+    });
+    syncSearchScope();
+    if($("#searchInput").value.trim())runSearch();
+  }));
   document.querySelectorAll(".search-type").forEach((button)=>button.addEventListener("click",()=>{state.searchType=button.dataset.type;if(state.searchType!=="albums")state.artistFilter=null;syncSearchType();if(state.searchResults)showSearchResults();}));
   document.querySelectorAll(".favorite-profile").forEach((button)=>{
     const active = button.dataset.favoriteProfile === state.favoritesProfile;
@@ -1948,6 +2028,8 @@ function wire() {
   });
   document.querySelectorAll(".favorite-provider").forEach((button)=>button.addEventListener("click",()=>{state.favoritesProvider=button.dataset.favoriteProvider;document.querySelectorAll(".favorite-provider").forEach((n)=>{n.classList.toggle("active",n===button);n.setAttribute("aria-pressed",String(n===button));});showFavorites();}));
   $("#searchInput").addEventListener("input", () => {
+    closeSearchOptions();
+    scrollSearchToTop();
     cancelSearch();
     state.searchResults = null;
     $("#searchBody").innerHTML = "";
@@ -1959,9 +2041,11 @@ function wire() {
     }
     scheduleSearchPreview();
   });
-  $("#searchButton").addEventListener("click", runSearch);
+  $("#searchButton").addEventListener("click", submitSearch);
   $("#voiceSearch").addEventListener("click", startVoiceSearch);
-  $("#searchInput").addEventListener("keydown",(event)=>{if(event.key==="Enter")runSearch();});
+  $("#searchInput").addEventListener("keydown",(event)=>{
+    if(event.key==="Enter" && !event.isComposing){event.preventDefault();void submitSearch();}
+  });
   $("#openSearch").addEventListener("click",()=>setView("search"));
   $("#destination").addEventListener("click",renderDestinationOverlay);
   $("#more").addEventListener("click",()=>isPhysicalSonos(selectedPlayer())?renderGroupOverlay():renderBalanceOverlay);
