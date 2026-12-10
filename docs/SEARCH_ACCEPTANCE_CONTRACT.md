@@ -89,3 +89,5 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   action plays music. CI WebKit and live read-only commissioning required.
 
 - Similar songs: exact scoped seed, explicit native source for library items, bounded read-only related-track call, same-instance results, failure isolation, nested review/back, no playback, live provider verification separate from CI.
+
+- Similar artists: visible catalog selection, explicit verified mapping for library seed, same-instance returned artists, unsupported-source explanation without fallback, bounded read-only request, nested artist navigation and cancellation recovery; actual provider results and phone verification separate from fixture CI.
