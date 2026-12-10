@@ -1401,7 +1401,8 @@ def search_discovery(uri: str, profile: str = "all", provider: str = "all",
         result["status"] = "unsupported"
         return result
     try:
-        command = "music/tracks/similar_tracks" if kind == "track" else "music/artists/similar_artists"
+        command = ("music/tracks/similar_tracks" if kind == "track"
+                   else "music/artists/similar_artists")
         args = {"item_id": listing_id, "provider_instance_id_or_domain": listing_source,
                 "limit": 25}
         if kind == "artist":
