@@ -1,3 +1,9 @@
+## 0.2.103 — Native genre discovery and item evidence
+
+- Offer exact streaming account choices for genre songs, artists, albums and genre+era albums, alongside existing shared library taxonomy.
+- Reuse bounded planner retrieval with explicit native identity, era validation and exact/broader/unconfirmed item genre evidence; no provider or library fallback.
+- Rank library genre results by actual item metadata rather than assuming selected taxonomy proves each result. Display evidence counts and incomplete coverage.
+
 ## 0.2.102 — Playlist and spelling intent
 
 - Recognize explicit playlist, artist, album and song search qualifiers, plus common playlist prefix/suffix requests, using the existing scoped catalog pipeline.

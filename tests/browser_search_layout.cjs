@@ -168,11 +168,27 @@ test("WebKit search results remain visible and scrollable above reduced viewport
             const q=url.searchParams.get("q"), kind=url.searchParams.get("kind");
             const chosen=url.searchParams.get("genre"), era=url.searchParams.get("era");
             const genre={id:"12",name:"Classic Rock"};
-            genreRequests.push({q,kind,chosen,era});
+            const profile=url.searchParams.get("profile"),provider=url.searchParams.get("provider");
+            const sourceId=url.searchParams.get("source");
+            const choice={id:"apple_music--fixture",label:"Apple Music · David"};
+            const shared=profile==="all"&&provider==="all";
+            genreRequests.push({q,kind,chosen,era,...(sourceId?{source:sourceId}:{})});
             const items=!chosen?[]:kind==="artists"?[artist]:kind==="tracks"?tracks:
               fullAlbums.slice(0,2).map(a=>({...a,year:1976,album_type:"album"}));
-            json={scope:"shared_library",query:q,kind,era_range:era,choices:[genre],
-              selected:chosen?genre:null,items,status:chosen?"returned":"choose_genre",
+            if(sourceId){
+              const term=q+" "+(kind==="tracks"?"songs":kind);
+              json={scope:"native_catalog",query:q,kind,era_range:era,profile,provider,
+                sources:[choice],source:choice,choices:[],selected:null,status:"returned",
+                items:[{...nativeSong,uri:sourceId+"://"+kind.slice(0,-1)+"/123",name:"Native genre result",
+                  catalog_queries:[term],plan_evidence:{matched:[{kind:"genre",value:q,
+                    origin:"genre_metadata",phrase:q}],missing:[]}}],
+                evidence_summary:{exact:1,broader:0,unconfirmed:0},
+                catalog:{sections:[{query:term,status:"returned",scanned:1,count:1},
+                  {query:q,status:"empty_or_unconfirmed",scanned:0,count:0}],
+                  unique_count:1,returned_count:1}};
+            }else json={scope:"shared_library",query:q,kind,era_range:era,profile,provider,
+              sources:[choice],source:null,choices:shared?[genre]:[],
+              selected:chosen?genre:null,items,status:chosen?"returned":shared?"choose_genre":"choose_source",
               ...(chosen&&era?{era_stats:{from:1970,to:1979,scanned:3,matched:2,
                 outside_era:1,other_release:0,unknown_year:0}}:{})};
           }
@@ -442,8 +458,13 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator("#searchOptions > summary").click();
         await page.locator('[data-search-profile="david"]').click();
         await page.locator("#searchBody .detail-notice").filter({hasText:"shared library"}).waitFor();
-        assert.equal(genreRequests.length,genreCount);
+        assert.equal(genreRequests.length,genreCount+1);
         assert.equal(await page.locator("#searchBody .playable").count(),0);
+        await page.locator("[data-genre-source]").filter({hasText:"Apple Music"}).click();
+        await page.locator(".genre-metadata").filter({hasText:"1 exact genre labels"}).waitFor();
+        assert.equal(genreRequests.at(-1).source,"apple_music--fixture");
+        await page.locator('#searchBody [data-search-kind="tracks"] .playable').filter({hasText:"Native genre result"}).waitFor();
+        assert.equal(playRequests.length,playCount);
         await page.locator("#literalSearch").click();
         await page.locator(".genre-intent").waitFor({state:"detached"});
         await page.waitForFunction(()=>document.querySelector("#searchBody [data-search-kind]")!==null);

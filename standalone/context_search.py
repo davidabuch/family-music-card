@@ -318,6 +318,16 @@ GENRE_PARENT = {
 }
 
 
+def genre_metadata_plan(query: str, era_range: tuple[int, int] | None) -> dict[str, Any]:
+    """An explicit genre request may use a label outside the known vocabulary."""
+    normalized = _words(query)
+    facet = _concept("genre", normalized) or {
+        "kind": "genre", "value": normalized, "concept": normalized,
+    }
+    return {"facets": [{**facet, "value": query}], "artist": "",
+            "era": {"from": era_range[0], "to": era_range[1]} if era_range else None}
+
+
 def plan_album_rank(entry: dict[str, Any]) -> tuple[int, int]:
     evidence = entry["plan_evidence"]
     return len(evidence["matched"]), len(evidence.get("supporting", []))
@@ -332,7 +342,7 @@ def plan_album_evidence(plan: dict[str, Any], genres: list[str],
     for facet in plan["facets"]:
         value = facet["value"]
         if facet["kind"] == "genre":
-            aliases = GENRES[facet["concept"]]
+            aliases = GENRES.get(facet["concept"], (facet["concept"],))
             label = next((g for g in genres if _words(g) in aliases), None)
             if label:
                 matched.append({"kind": "genre", "value": value,

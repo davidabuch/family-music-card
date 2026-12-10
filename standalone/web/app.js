@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.102";
+const APP_VERSION = "0.2.103";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1203,7 +1203,7 @@ function planEvidenceMarkup(item) {
   const evidence=item?.plan_evidence;
   if(!evidence||!Array.isArray(evidence.matched)||!Array.isArray(evidence.missing))return "";
   const origins={genre_metadata:"provider genre",library_taxonomy:"library genre",
-    release_year:"reported release year",native_relation:"native similar artist"};
+    library_metadata:"library item genre",release_year:"reported release year",native_relation:"native similar artist"};
   const matched=evidence.matched.map(m=>String(m.value)+" ("+
     (origins[m.origin]||"evidence")+": "+String(m.phrase)+")");
   const missing=evidence.missing.map(m=>String(m.value));
@@ -1793,28 +1793,35 @@ function showGenreResults(data,intent) {
   const raw = $("#searchInput").value.trim();
   const era = intent.era;
   const kinds = {artists:"Artists",albums:"Albums",tracks:"Songs"};
-  const supported = genreScopeSupported();
-  const status = supported ? data?.status : "scope_unsupported";
-  const choices = supported && Array.isArray(data?.choices) ? data.choices : [];
-  const selected = supported ? data?.selected : null;
+  const librarySupported = genreScopeSupported();
+  const status = data?.status;
+  const sources = Array.isArray(data?.sources) ? data.sources : [];
+  const source = data?.source;
+  const choices = librarySupported && Array.isArray(data?.choices) ? data.choices : [];
+  const selected = librarySupported ? data?.selected : null;
   const kind = Object.hasOwn(kinds,data?.kind) ? data.kind : intent.kind;
-  const items = supported && Array.isArray(data?.items) ? data.items : [];
+  const items = Array.isArray(data?.items) ? data.items : [];
   const active = () => state.searchResults === data && searchScopeKey() === key && state.view === "search";
   const notes = {
-    loading:"Searching genre associations…",
-    scope_unsupported:"Genre browsing currently uses the shared library. Select Everyone and All services yourself, or search the original text.",
-    choose_genre:"Choose a matching music genre.",
-    empty_or_unconfirmed:selected ? "No matching library entries returned for this selection." : "No matching populated music genres returned.",
-    request_failed:"Genre lookup unavailable. Try again.",
+    loading:"Searching music genres…",
+    choose_source:"Choose a streaming account. The shared library is available only with Everyone and All services.",
+    scope_unsupported:"No supported catalog in this scope; choose another account yourself.",
+    choose_genre:"Choose a streaming account or matching library genre.",
+    empty_or_unconfirmed:source ? "No matching native candidates returned; catalog coverage may be incomplete."
+      : selected ? "No matching library entries returned for this selection." : "No matching populated music genres returned.",
+    request_failed:"Genre lookup unavailable. Try again or choose another source.",
     unverified_taxonomy:"The library returned genre entries, but their music taxonomy or identity could not be verified.",
     limited:"Showing a bounded subset; some entries or matches may be missing."
   };
-  const note = !intent.seed && supported ? "Enter a genre name." : notes[status] || "";
+  const note = !intent.seed ? "Enter a genre name." : notes[status] || "";
+  const sourceButtons = sources.map((s,i)=>'<button type="button" class="artist-source'+
+    (s.id===source?.id?' active':'')+'" data-genre-source="'+i+'" aria-pressed="'+
+    String(s.id===source?.id)+'">'+escapeHtml(s.label)+'</button>').join("");
   const genreButtons = choices.map((choice,i)=>'<button type="button" class="artist-source' +
     (choice.id===selected?.id?' active':'') + '" data-genre-choice="' + i +
     '" aria-pressed="' + String(choice.id===selected?.id) + '">' +
     escapeHtml(choice.name) + '</button>').join("");
-  const typeButtons = selected && !era ? Object.entries(kinds).map(([k,label])=>
+  const typeButtons = (selected || source) && !era ? Object.entries(kinds).map(([k,label])=>
     '<button type="button" class="artist-source' + (k===kind?' active':'') +
     '" data-genre-kind="' + k + '" aria-pressed="' + String(k===kind) + '">' +
     label + '</button>').join("") : "";
@@ -1824,16 +1831,25 @@ function showGenreResults(data,intent) {
     stats.unknown_year + " missing/invalid year, " + stats.outside_era + " outside period, " +
     stats.other_release + " other release types excluded. Provider year may refer to the original album, not the edition or recording date."
   ) + '</p>' : "";
-  body.innerHTML = '<div class="relation-intent genre-intent"><strong>Browse library genre' +
+  const summary=data?.evidence_summary;
+  const metadata=summary&&items.length?'<p class="detail-notice genre-metadata">'+escapeHtml(
+    summary.exact+" exact genre labels · "+summary.broader+" broader labels · "+
+    summary.unconfirmed+" unconfirmed. Item metadata is not audio classification.")+'</p>':"";
+  const catalog=source&&data?.catalog?'<p class="detail-notice genre-catalog">'+escapeHtml(
+    data.catalog.sections.map(s=>s.query+": "+s.count+" of "+s.scanned+" scanned ("+s.status.replaceAll("_"," ")+")").join(" · ")+
+    ". Search phrases retrieve candidates; genre evidence comes from item metadata. Catalog may be incomplete.")+'</p>':"";
+  body.innerHTML = '<div class="relation-intent genre-intent"><strong>Discover music by genre' +
     (era ? " · " + escapeHtml(eraLabel(era)) : "") + '</strong><p>' +
-    escapeHtml(intent.seed || "Music genres") +
-    ' · Shared Music Assistant library associations, not a full streaming catalog or personal favorites.</p>' +
-    '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>' +
+    escapeHtml(intent.seed || "Music genres") + ' · '+
+    (source?escapeHtml(source.label)+" native catalog":selected?"Shared library associations, not verified individual track genres.":"Choose a streaming catalog or browse library associations.")+
+    '</p><button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>' +
     (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') +
-    (data?.limited && !selected && choices.length ? '<p class="detail-notice">Some genre entries were omitted or the listing limit was reached.</p>' : '') +
+    (sourceButtons?'<div class="artist-sources" aria-label="Streaming genre sources">'+sourceButtons+'</div>':"")+
+    (source&&librarySupported?'<button type="button" class="artist-source" id="genreLibrary">Browse shared library</button>':"")+
+    (data?.limited && !selected && !source && choices.length ? '<p class="detail-notice">Some genre entries were omitted or the listing limit was reached.</p>' : '') +
     (genreButtons ? '<div class="artist-sources" aria-label="Music genres">' + genreButtons + '</div>' : '') +
     (typeButtons ? '<div class="artist-sources" aria-label="Genre result types">' + typeButtons + '</div>' : '') +
-    evidence +
+    evidence + metadata + catalog +
     (items.length ? searchSection(kinds[kind]+" ("+items.length+")",kind,items,true,0,true) : '') +
     (status==="request_failed" ? '<button type="button" class="artist-source" id="genreRetry">Retry genre</button>' : '');
   body.querySelector("#literalSearch")?.addEventListener("click",()=>{
@@ -1842,8 +1858,16 @@ function showGenreResults(data,intent) {
     void submitSearch();
   });
   body.querySelector("#genreRetry")?.addEventListener("click",()=>{
-    if (active()) void runGenreSearch(intent,selected?.id || "",kind);
+    if (active()) void runGenreSearch(intent,selected?.id || "",kind,false,source?.id||"");
   });
+  body.querySelector("#genreLibrary")?.addEventListener("click",()=>{
+    if(active()&&status!=="loading")void runGenreSearch(intent,"",kind);
+  });
+  body.querySelectorAll("[data-genre-source]").forEach(button=>button.addEventListener("click",()=>{
+    const choice=sources[Number(button.dataset.genreSource)];
+    if(active()&&choice&&status!=="loading"&&(choice.id!==source?.id||status==="request_failed"))
+      void runGenreSearch(intent,"",kind,false,choice.id);
+  }));
   body.querySelectorAll("[data-genre-choice]").forEach(button=>button.addEventListener("click",()=>{
     const choice=choices[Number(button.dataset.genreChoice)];
     if (!active() || !choice || status==="loading" || choice.id===selected?.id && status!=="request_failed") return;
@@ -1851,8 +1875,8 @@ function showGenreResults(data,intent) {
   }));
   body.querySelectorAll("[data-genre-kind]").forEach(button=>button.addEventListener("click",()=>{
     const next=button.dataset.genreKind;
-    if (active() && status!=="loading" && selected && next!==kind && Object.hasOwn(kinds,next))
-      void runGenreSearch(intent,selected.id,next);
+    if (active() && status!=="loading" && (selected||source) && next!==kind && Object.hasOwn(kinds,next))
+      void runGenreSearch(intent,selected?.id||"",next,false,source?.id||"");
   }));
   const section=body.querySelector("[data-search-kind]");
   if (section) wirePlayable(section,[items],null,item=>{
@@ -1861,17 +1885,20 @@ function showGenreResults(data,intent) {
   });
 }
 
-async function runGenreSearch(intent,genreId="",kind=intent.kind,automatic=false) {
-  const prior=state.searchResults?.genre_mode && state.searchResults.query===intent.seed
+async function runGenreSearch(intent,genreId="",kind=intent.kind,automatic=false,source="") {
+  const profile=state.searchProfile,provider=state.provider;
+  const prior=state.searchResults?.genre_mode && state.searchResults.query===intent.seed &&
+    state.searchResults.profile===profile && state.searchResults.provider===provider
     ? state.searchResults : null;
   cancelSearch();
   syncClearSearch();
   const era=intent.era ? intent.era.from+"-"+intent.era.to : "";
   const loading={genre_mode:true,query:intent.seed,kind,era_range:era,status:"loading",
+    profile,provider,sources:prior?.sources||[],source:prior?.sources?.find(s=>s.id===source)||null,
     choices:genreId?prior?.choices || []:[],selected:genreId?prior?.choices?.find(g=>g.id===genreId) || null:null,items:[]};
   const show=data=>{state.searchResults=data;showGenreResults(data,intent);};
-  if (!genreScopeSupported()) {show({...loading,status:"scope_unsupported"});return;}
   if (!intent.seed) {show({...loading,status:"choose_genre"});return;}
+  if(genreId&&!genreScopeSupported()||source&&genreId){show({...loading,status:"scope_unsupported"});return;}
   const controller=new AbortController();
   const id=state.searchRequestId;
   const key=searchScopeKey();
@@ -1881,16 +1908,27 @@ async function runGenreSearch(intent,genreId="",kind=intent.kind,automatic=false
     searchScopeKey()===key && state.view==="search";
   show(loading);
   try {
-    const params = new URLSearchParams({q:intent.seed,profile:state.searchProfile,
-      provider:state.provider,kind,genre:genreId,era});
+    const params = new URLSearchParams({q:intent.seed,profile,provider,kind,genre:genreId,era,source});
     const data=await retryCatalogAdmission(()=>api("/api/search-genre?"+params,{signal:controller.signal}),
       controller.signal,automatic);
     if (!current()) return;
-    if (data?.scope!=="shared_library" || data.query!==intent.seed || data.kind!==kind ||
+    if (data?.scope!==(source?"native_catalog":"shared_library") || data.query!==intent.seed ||
+        data.profile!==profile || data.provider!==provider || data.kind!==kind ||
         data.era_range!==era || !Array.isArray(data.choices) || !Array.isArray(data.items) ||
+        !Array.isArray(data.sources) || (!!data.source!==!!source) ||
         (genreId && data.status!=="request_failed" && data.selected?.id!==genreId) ||
-        (!genreId && (data.selected || data.items.length))) throw new Error("Genre results unavailable");
-    // Retain a previously selected identity for retry if the genre query itself fails.
+        (!genreId && !source && (data.selected || data.items.length)) ||
+        (!genreScopeSupported() && (data.selected || data.choices.length)) ||
+        (source && (data.source?.id!==source || !data.sources.some(s=>s.id===source) ||
+          data.selected || data.choices.length || !Array.isArray(data.catalog?.sections) ||
+          data.catalog.unique_count!==data.items.length || data.catalog.returned_count!==data.items.length ||
+          data.items.length>(era?60:40) || data.items.some(item=>
+            !String(item.uri||"").startsWith(source+"://"+kind.slice(0,-1)+"/") ||
+            !Array.isArray(item.catalog_queries)||!item.catalog_queries.length||
+            item.catalog_queries.some(q=>!data.catalog.sections.some(s=>s.query===q&&
+              ["returned","limited"].includes(s.status))) ||
+            (era&&(!Number.isInteger(item.year)||item.year<intent.era.from||item.year>intent.era.to))))))
+      throw new Error("Genre results unavailable");
     show({...data,genre_mode:true,
       choices:data.status==="request_failed" && !data.choices.length ? loading.choices : data.choices,
       selected:data.selected || (data.status==="request_failed"?loading.selected:null)});
@@ -2471,8 +2509,8 @@ function scheduleSearchPreview() {
   const genre = activeGenreIntent(query);
   if (genre) {
     const key=searchScopeKey(query);
-    if (!genre.seed || !genreScopeSupported()) {void runGenreSearch(genre);return;}
-    // One debounced local genre lookup; no preview/full catalog fan-out.
+    if (!genre.seed) {void runGenreSearch(genre);return;}
+    // One debounced genre/source-choice lookup; native reads require selection.
     state.searchPreviewTimer=window.setTimeout(()=>{
       state.searchPreviewTimer=null;
       if (state.view==="search" && searchScopeKey()===key) void runGenreSearch(genre,"",genre.kind,true);

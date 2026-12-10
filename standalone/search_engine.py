@@ -239,7 +239,7 @@ def _identity(uri: Any) -> tuple[str, str] | None:
     return provider.split("--", 1)[0], path
 
 
-def _name_only_apple_artist(item: dict[str, Any]) -> bool:
+def is_name_only_apple_artist(item: dict[str, Any]) -> bool:
     """MA can construct an Apple artist mapping from a credit name, not an ID."""
     identity = _identity(item.get("uri"))
     return bool(identity and identity[0] == "apple_music"
@@ -297,7 +297,7 @@ def _credit_strength(artist: dict[str, Any], credit: dict[str, Any]) -> int:
     identity = _identity(artist.get("uri"))
     credited = _identity(credit.get("uri"))
     if identity and credited and identity == credited:
-        return 1 if _name_only_apple_artist(credit) else 3
+        return 1 if is_name_only_apple_artist(credit) else 3
     if _credit_name(artist.get("name")) != _credit_name(credit.get("name")):
         return 0
     # A name-only credit (MA Apple Music may return one) is weaker than an ID.
@@ -472,7 +472,7 @@ def rank(query: str, results: dict[str, Any], limit: int,
     unique = {kind: _unique(results.get(kind, [])) for kind in KINDS}
     # Apple name-only credit stubs are not browseable artist catalog identities.
     # Keep nested credit names for relevance, not as selectable seed results.
-    unique["artists"] = [i for i in unique["artists"] if not _name_only_apple_artist(i)]
+    unique["artists"] = [i for i in unique["artists"] if not is_name_only_apple_artist(i)]
     # An exact name alone is insufficient: different artists can share it.
     support = {i["uri"]: _artist_support(i, unique) for i in unique["artists"]}
     candidates = sorted(unique["artists"], key=lambda i: (

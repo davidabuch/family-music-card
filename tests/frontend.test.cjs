@@ -1041,6 +1041,7 @@ test('genre lookup is one bounded request and requires explicit genre selection'
     api=async path=>{
       const params=JSON.parse(path.split("?")[1]);state.requests.push(params);
       return {scope:"shared_library",query:params.q,kind:params.kind,era_range:params.era,
+        profile:params.profile,provider:params.provider,sources:[],source:null,
         status:params.genre?"returned":"choose_genre",choices:[{id:"12",name:"Classic Rock"}],
         selected:params.genre?{id:"12",name:"Classic Rock"}:null,
         items:params.genre?[{uri:"library://album/1"}]:[]};
@@ -1062,11 +1063,14 @@ test('genre scope refusal, literal rollback and stale responses preserve existin
   const {run} = standalone();
   run(`state.view="search";$("#searchInput").value="genre: jazz";
     state.searchProfile="david";state.calls=0;showGenreResults=()=>{};
-    api=async()=>{state.calls++;return {}};
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    api=async()=>{state.calls++;return {scope:"shared_library",query:"jazz",kind:"tracks",
+      era_range:"",profile:"david",provider:"all",sources:[{id:"apple_music--fixture"}],
+      source:null,choices:[],selected:null,items:[],status:"choose_source"}};
   `);
   await run('runSearch()');
-  assert.equal(run('state.calls'),0);
-  assert.equal(run('state.searchResults.status'),"scope_unsupported");
+  assert.equal(run('state.calls'),1);
+  assert.equal(run('state.searchResults.status'),"choose_source");
   assert.equal(run('state.searchProfile'),"david");
   run('state.literalSearchQuery=$("#searchInput").value');
   assert.equal(run('activeGenreIntent()'),null);
@@ -1375,4 +1379,33 @@ test('short ambiguous spelling is optional, not presented as a replacement',()=>
   const markup=run('searchCorrectionMarkup({suggested_query:"Bexx",correction_reason:"artist_alternative"})');
   assert.match(markup,/Also try: /);
   assert.doesNotMatch(markup,/Likely match/);
+});
+
+
+test('native genre source remains explicit and rejects foreign catalog items',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";state.searchProfile="david";$("#searchInput").value="genre: jazz";
+    showGenreResults=()=>{};state.requests=[];
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    api=async path=>{
+      const p=JSON.parse(path.split("?")[1]);state.requests.push(p);
+      const choice={id:"apple_music--fixture",label:"Apple Music"};
+      return {scope:p.source?"native_catalog":"shared_library",query:p.q,kind:p.kind,
+        era_range:p.era,profile:p.profile,provider:p.provider,sources:[choice],
+        source:p.source?choice:null,choices:[],selected:null,
+        items:p.source?[{uri:choice.id+"://track/1",catalog_queries:["jazz songs"]}]:[],
+        catalog:p.source?{sections:[{query:"jazz songs",status:"returned",count:1,scanned:1},
+          {query:"jazz",status:"empty_or_unconfirmed",count:0,scanned:0}],unique_count:1,returned_count:1}:null,
+        status:p.source?"returned":"choose_source"};
+    };
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.requests[0].source'),"");
+  assert.equal(run('state.searchResults.status'),"choose_source");
+  await run('runGenreSearch(activeGenreIntent(),"","tracks",false,"apple_music--fixture")');
+  assert.equal(run('state.searchResults.status'),"returned");
+  run(`const validGenre=api;api=async path=>{const data=await validGenre(path);
+    data.items[0].uri="apple_music--foreign://track/1";return data};`);
+  await run('runGenreSearch(activeGenreIntent(),"","tracks",false,"apple_music--fixture")');
+  assert.equal(run('state.searchResults.status'),"request_failed");
 });

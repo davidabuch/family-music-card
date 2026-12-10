@@ -29,6 +29,7 @@ from xml.etree import ElementTree
 
 try:
     from standalone.context_search import (
+        genre_metadata_plan,
         interpret_context,
         interpret_plan,
         plan_album_evidence,
@@ -36,10 +37,17 @@ try:
         rank_context,
         select_context_categories,
     )
-    from standalone.search_engine import SearchCache, enhanced_search, media_query, rank
+    from standalone.search_engine import (
+        SearchCache,
+        enhanced_search,
+        is_name_only_apple_artist,
+        media_query,
+        rank,
+    )
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
     from context_search import (
+        genre_metadata_plan,
         interpret_context,
         interpret_plan,
         plan_album_evidence,
@@ -47,7 +55,13 @@ except ModuleNotFoundError:  # Direct execution inside the standalone App image.
         rank_context,
         select_context_categories,
     )
-    from search_engine import SearchCache, enhanced_search, media_query, rank
+    from search_engine import (
+        SearchCache,
+        enhanced_search,
+        is_name_only_apple_artist,
+        media_query,
+        rank,
+    )
     from temporary_groups import Observation, TemporaryGroups
 
 ROOT = Path(__file__).resolve().parent
@@ -80,7 +94,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.102"
+APP_VERSION = "0.2.103"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1503,10 +1517,18 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
     return result
 
 
+def _genre_evidence_summary(items: list[dict[str, Any]]) -> dict[str, int]:
+    exact = sum(any(m["kind"] == "genre" for m in i["plan_evidence"]["matched"])
+                for i in items)
+    broader = sum(not any(m["kind"] == "genre" for m in i["plan_evidence"]["matched"])
+                  and bool(i["plan_evidence"]["supporting"]) for i in items)
+    return {"exact": exact, "broader": broader, "unconfirmed": len(items) - exact - broader}
+
+
 def search_genre(query: str, profile: str = "all", provider: str = "all",
                  kind: str = "tracks", genre_id: str = "",
-                 era: str = "") -> dict[str, Any]:
-    """Browse verified shared-library genre associations, not provider catalogs."""
+                 era: str = "", source: str = "") -> dict[str, Any]:
+    """Browse shared taxonomy or explicitly scoped native genre candidates."""
     query = query.strip()
     if not query or len(query) > 80:
         raise ValueError("Genre search requires 1–80 characters")
@@ -1521,15 +1543,37 @@ def search_genre(query: str, profile: str = "all", provider: str = "all",
         raise ValueError("Genre era browsing requires albums")
     if genre_id and not re.fullmatch(r"[1-9][0-9]{0,9}", genre_id):
         raise ValueError("Invalid genre identity")
+    domains = {"all": {"apple_music", "spotify"}, "apple": {"apple_music"},
+               "spotify": {"spotify"}}[provider]
+    sources = [{"id": instance, "label": _artist_source_label(instance)}
+               for owner, instances in FAVORITE_ACCOUNT_INSTANCES.items()
+               if profile in ("all", owner)
+               for instance in instances if instance.split("--")[0] in domains]
+    plan = genre_metadata_plan(query, era_range)
     result: dict[str, Any] = {
         "query": query, "kind": kind, "era_range": era, "choices": [],
         "selected": None, "items": [], "status": "choose_genre",
-        "scope": "shared_library", "limited": False,
+        "scope": "shared_library", "limited": False, "plan": plan,
+        "profile": profile, "provider": provider, "sources": sources,
+        "source": None, "catalog": None, "unique_count": 0,
+        "library_supported": profile == provider == "all",
+        "evidence_summary": {"exact": 0, "broader": 0, "unconfirmed": 0},
     }
-    # Genres are a shared library taxonomy. A provider parameter on the
-    # genre listing itself does not establish family account ownership.
-    if profile != "all" or provider != "all":
-        result["status"] = "scope_unsupported"
+    if source:
+        choice = next((s for s in sources if s["id"] == source), None)
+        if choice is None or genre_id:
+            raise ValueError("Choose one in-scope native catalog or a shared library genre")
+        result["source"] = choice
+        result["scope"] = "native_catalog"
+        _plan_catalog_items(result, source, time.monotonic() + 10, kind)
+        result["evidence_summary"] = _genre_evidence_summary(result["items"])
+        return result
+    # Shared taxonomy has no account ownership. Named scopes offer explicit
+    # native sources only, without reading the shared library.
+    if not result["library_supported"]:
+        if genre_id:
+            raise ValueError("Shared genre outside selected search scope")
+        result["status"] = "choose_source" if sources else "scope_unsupported"
         return result
     try:
         rows = client.command("music/genres/library_items", search=query,
@@ -1595,12 +1639,21 @@ def search_genre(query: str, profile: str = "all", provider: str = "all",
             if item["uri"] in seen:
                 continue
             seen.add(item["uri"])
+            item["native_genres"] = _plan_genre_labels(raw)
+            evidence = plan_album_evidence(plan, item["native_genres"], item.get("year"), False)
+            for match in evidence["matched"] + evidence["supporting"]:
+                if match["kind"] in ("genre", "genre_family"):
+                    match["origin"] = "library_metadata"
+            item["plan_evidence"] = evidence
             result["items"].append(item)
         if era_range is not None:
             filtered = {"albums": result["items"]}
             _filter_era_albums(filtered, era_range)
             result["items"] = filtered["albums"]
             result["era_stats"] = filtered["era"]
+        result["items"].sort(key=plan_album_rank, reverse=True)
+        result["unique_count"] = len(result["items"])
+        result["evidence_summary"] = _genre_evidence_summary(result["items"])
         result["status"] = ("limited" if result["limited"] else
                             "returned" if result["items"] else "empty_or_unconfirmed")
     except (MAError, TimeoutError, ValueError, OSError):
@@ -1902,6 +1955,8 @@ def _plan_native_item(raw: Any, source: str, kind: str) -> dict[str, Any] | None
     entry = _detail_item(raw, source, kind)
     if not entry or not entry.get("name") or entry["search_availability"] == "reported_unavailable":
         return None
+    if kind == "artist" and is_name_only_apple_artist(entry):
+        return None
     ident = entry["uri"].split(f"/{kind}/", 1)[-1]
     if raw.get("uri") not in (entry["uri"], _detail_uri(source.split("--")[0], kind, ident)):
         return None
@@ -2009,11 +2064,19 @@ def _plan_catalog_terms(plan: dict[str, Any], source: str) -> list[str]:
 
 
 def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -> None:
-    """Retrieve bounded native albums for a genre/era plan, with metadata evidence."""
+    """Existing compound genre/era route shares native catalog retrieval."""
+    _plan_catalog_items(result, source, deadline, "albums")
+
+
+def _plan_catalog_items(result: dict[str, Any], source: str,
+                        deadline: float, kind: str) -> None:
+    """Bounded exact-account media retrieval; metadata, not phrases, is evidence."""
     plan = result["plan"]
     era = plan["era"]
-    # Retrieval terms select candidates, never establish genre or year evidence.
-    terms = _plan_catalog_terms(plan, source)
+    genre = next(f["concept"] for f in plan["facets"] if f["kind"] == "genre")
+    label = {"artists": "artists", "albums": "albums", "tracks": "songs"}[kind]
+    media_type = kind[:-1]
+    terms = _plan_catalog_terms(plan, source) if era else [f"{genre} {label}", genre]
     catalog: dict[str, Any] = {
         "sections": [], "unique_count": 0, "returned_count": 0,
         "account_catalog_may_be_incomplete": True,
@@ -2029,16 +2092,16 @@ def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -
             result["limited"] = True
             continue
         try:
-            raw = client.command("music/search", search_query=term, media_types=["album"],
+            raw = client.command("music/search", search_query=term, media_types=[media_type],
                                  providers=[source], limit=20)
-            if not isinstance(raw, dict) or not isinstance(raw.get("albums"), list):
-                raise MAError("Unexpected album catalog response")
-            rows = raw["albums"]
+            if not isinstance(raw, dict) or not isinstance(raw.get(kind), list):
+                raise MAError("Unexpected native catalog response")
+            rows = raw[kind]
             omitted = len(rows) >= 20
             candidates = []
             seen: set[str] = set()
             for row in rows[:20]:
-                entry = _plan_native_item(row, source, "album")
+                entry = _plan_native_item(row, source, media_type)
                 if not entry:
                     omitted = True
                     continue
@@ -2048,17 +2111,19 @@ def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -
                 entry["native_genres"] = _plan_genre_labels(row)
                 candidates.append(entry)
             section["scanned"] = len(candidates)
-            filtered = {"albums": candidates}
-            _filter_era_albums(filtered, (era["from"], era["to"]))
-            for key in ("unknown_year", "outside_era", "other_release"):
-                section[key] = filtered["era"][key]
-            for entry in filtered["albums"]:
+            if era:
+                filtered = {"albums": candidates}
+                _filter_era_albums(filtered, (era["from"], era["to"]))
+                for key in ("unknown_year", "outside_era", "other_release"):
+                    section[key] = filtered["era"][key]
+                candidates = filtered["albums"]
+            for entry in candidates:
                 entry["plan_evidence"] = plan_album_evidence(
                     plan, entry["native_genres"], entry.get("year"), related=False,
                 )
                 existing = by_uri.setdefault(entry["uri"], {**entry, "catalog_queries": []})
                 existing["catalog_queries"].append(term)
-            section["count"] = len(filtered["albums"])
+            section["count"] = len(candidates)
             section["status"] = ("limited" if omitted else
                                  "returned" if section["count"] else "empty_or_unconfirmed")
             result["limited"] = result["limited"] or omitted
@@ -2876,7 +2941,8 @@ class Handler(BaseHTTPRequestHandler):
                                               query.get("provider", ["all"])[0],
                                               query.get("kind", ["tracks"])[0],
                                               query.get("genre", [""])[0],
-                                              query.get("era", [""])[0]))
+                                              query.get("era", [""])[0],
+                                              query.get("source", [""])[0]))
                 return
             if path == "/api/search-detail":
                 query = self._query()

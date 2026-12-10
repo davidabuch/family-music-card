@@ -572,8 +572,9 @@ def test_genre_does_not_widen_account_or_provider_scope(monkeypatch, profile, pr
     monkeypatch.setattr(server.client, "command",
                         lambda *a, **k: pytest.fail("No genre read outside Everyone/All"))
     result = server.search_genre("jazz", profile, provider)
-    assert result["status"] == "scope_unsupported"
+    assert result["status"] == "choose_source"
     assert result["items"] == [] and result["choices"] == []
+    assert result["sources"] and not result["library_supported"]
 
 
 def test_genre_rejects_unverified_choice_and_invalid_requests(monkeypatch):
@@ -1320,3 +1321,87 @@ def test_compound_seed_credit_scope_rejects_foreign_ids_and_parent_records():
     assert [r["uri"] for r in rows] == [f"{APPLE}://album/1"]
     assert [a["name"] for a in rows[0]["artists"]] == ["Name only", "Domain artist"]
     assert not server._plan_seed_credit_items({}, APPLE, "track")
+
+
+def test_native_genre_catalog_requires_scope_and_explicit_source(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No unselected native or shared reads"))
+    result = server.search_genre("jazz", "david", "apple")
+    assert result["status"] == "choose_source"
+    assert [s["id"] for s in result["sources"]] == [APPLE]
+    for kw in ({"source": ALEXIS}, {"source": SPOTIFY}, {"genre_id": "12"},
+               {"source": APPLE, "genre_id": "12"}):
+        with pytest.raises(ValueError):
+            server.search_genre("jazz", "david", "apple", **kw)
+
+
+@pytest.mark.parametrize("kind", ["tracks", "artists", "albums"])
+def test_native_genre_ranks_own_metadata_and_never_uses_foreign_records(monkeypatch, kind):
+    calls = []
+    media_type = kind[:-1]
+    exact = item(media_type, "1", name="Verified", metadata={"genres": ["Smooth Jazz"]})
+    broad = item(media_type, "2", name="Broad", metadata={"genres": ["Jazz"]})
+    unknown = item(media_type, "3", name="Unconfirmed", metadata={"genres": ["Rock"]})
+
+    def command(name, **args):
+        calls.append(args)
+        assert name == "music/search"
+        assert args["providers"] == [APPLE] and args["media_types"] == [media_type]
+        assert args["limit"] == 20
+        return {kind: [unknown, broad, exact, item(media_type, "4", ALEXIS),
+                       item(media_type, "5", uri=f"library://{media_type}/5"), exact]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_genre("smooth jazz", "david", "apple", kind, source=APPLE)
+    assert data["scope"] == "native_catalog" and data["source"]["id"] == APPLE
+    assert len(calls) == 2 and calls[-1]["search_query"] == "smooth jazz"
+    assert [i["name"] for i in data["items"]] == ["Verified", "Broad", "Unconfirmed"]
+    assert data["evidence_summary"] == {"exact": 1, "broader": 1, "unconfirmed": 1}
+    assert all(i["uri"].startswith(APPLE + "://" + media_type + "/") for i in data["items"])
+    assert data["items"][1]["plan_evidence"]["missing"] == [
+        {"kind": "genre", "value": "smooth jazz"},
+    ]
+    assert not data["choices"] and not data["selected"]
+
+
+def test_explicit_unknown_native_genre_uses_exact_metadata_and_era(monkeypatch):
+    def command(name, **args):
+        assert args["providers"] == [SPOTIFY] and args["media_types"] == ["album"]
+        return {"albums": [
+            item("album", "1", SPOTIFY, year=1965, album_type="album",
+                 metadata={"genres": ["Bebop"]}),
+            item("album", "2", SPOTIFY, year=1975, album_type="album",
+                 metadata={"genres": ["Bebop"]}),
+            item("album", "3", SPOTIFY, year=1965, album_type="album"),
+        ]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_genre("bebop", "kaelah", "spotify", "albums",
+                               era="1960-1969", source=SPOTIFY)
+    assert [s["query"] for s in data["catalog"]["sections"]] == [
+        "bebop year:1960-1969", "bebop 1960s", "bebop",
+    ]
+    assert [i["uri"] for i in data["items"]] == [
+        f"{SPOTIFY}://album/1", f"{SPOTIFY}://album/3",
+    ]
+    assert data["evidence_summary"] == {"exact": 1, "broader": 0, "unconfirmed": 1}
+
+
+def test_shared_taxonomy_is_not_item_genre_evidence(monkeypatch):
+    def command(name, **args):
+        if name == "music/genres/library_items":
+            return [_genre_fixture("12", "Classical")]
+        return [
+            {"uri": "library://track/1", "media_type": "track", "name": "Unconfirmed",
+             "metadata": {"genres": ["Rock"]}},
+            {"uri": "library://track/2", "media_type": "track", "name": "Verified",
+             "metadata": {"genres": ["Classical"]}},
+        ]
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_genre("classical", genre_id="12")
+    assert [i["name"] for i in result["items"]] == ["Verified", "Unconfirmed"]
+    assert result["evidence_summary"] == {"exact": 1, "broader": 0, "unconfirmed": 1}
+    assert result["items"][0]["plan_evidence"]["matched"][0]["origin"] == "library_metadata"
+    assert result["items"][1]["plan_evidence"]["missing"] == [
+        {"kind": "genre", "value": "classical"},
+    ]
