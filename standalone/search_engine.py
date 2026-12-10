@@ -1,9 +1,14 @@
 """Search relevance for the standalone PWA; never changes playback identity."""
 from __future__ import annotations
 
+import json
 import re
+import threading
+import time
 import unicodedata
+from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import Future
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -254,3 +259,80 @@ def enhanced_search(
             result = rank(query, combined, limit)
     result["search_meta"] = {"engine": "2", "status": status}
     return result
+
+
+class SearchCache:
+    """Process-local, bounded TTL cache; never persist household query history."""
+
+    def __init__(self, ttl: float = 30, max_entries: int = 64,
+                 max_bytes: int = 8 * 1024 * 1024,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.ttl = ttl
+        self.max_entries = max_entries
+        self.max_bytes = max_bytes
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple[Any, ...], tuple[float, bytes]] = OrderedDict()
+        self._pending: dict[tuple[Any, ...], Future[tuple[float, bytes]]] = {}
+
+    def _response(self, entry: tuple[float, bytes], started: float,
+                  cache_status: str) -> dict[str, Any]:
+        stored, payload = entry
+        data = json.loads(payload)
+        data.setdefault("search_meta", {}).update({
+            "cache": cache_status,
+            "cache_age_ms": round(max(0, self.clock() - stored) * 1000),
+            "request_ms": round(max(0, self.clock() - started) * 1000),
+        })
+        return data
+
+    def get_or_load(self, key: tuple[Any, ...],
+                    load: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        started = self.clock()
+        with self._lock:
+            for expired in [k for k, v in self._entries.items() if started - v[0] >= self.ttl]:
+                del self._entries[expired]
+            entry = self._entries.get(key)
+            if entry is not None:
+                self._entries.move_to_end(key)
+            pending = self._pending.get(key)
+            leader = entry is None and pending is None
+            if leader:
+                pending = Future()
+                self._pending[key] = pending
+        if entry is not None:
+            return self._response(entry, started, "hit")
+        assert pending is not None
+        if not leader:
+            return self._response(pending.result(timeout=26), started, "coalesced")
+        try:
+            result = load()
+            result.setdefault("search_meta", {})["origin_ms"] = round(
+                max(0, self.clock() - started) * 1000
+            )
+            payload = json.dumps(result, separators=(",", ":"), ensure_ascii=False).encode()
+            entry = (self.clock(), payload)
+            # MA can omit a failing provider without exposing its status. Keep
+            # the lifetime short and never persist empty or explicitly partial results.
+            cacheable = (result["search_meta"].get("status") == "results"
+                         and any(result.get(kind) for kind in KINDS)
+                         and len(payload) <= self.max_bytes)
+            with self._lock:
+                if cacheable:
+                    while self._entries and (
+                        len(self._entries) >= self.max_entries
+                        or sum(len(v[1]) for v in self._entries.values()) + len(payload)
+                        > self.max_bytes
+                    ):
+                        self._entries.popitem(last=False)
+                    if self.max_entries > 0:
+                        self._entries[key] = entry
+                pending.set_result(entry)
+                self._pending.pop(key, None)
+            return self._response(entry, started, "miss")
+        except BaseException as error:
+            with self._lock:
+                if not pending.done():
+                    pending.set_exception(error)
+                self._pending.pop(key, None)
+            raise
