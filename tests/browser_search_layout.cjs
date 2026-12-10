@@ -75,14 +75,31 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/search-plan"){
             const q=url.searchParams.get("q"),profile=url.searchParams.get("profile"),provider=url.searchParams.get("provider");
             const id=url.searchParams.get("source"),seed=url.searchParams.get("seed");
+            const albumCatalog=q==="jazz from the 1960s for a quiet evening";
             const sources=[{id:"apple_music--fixture",label:"Apple Music · David",supported:true},
-              {id:"spotify--fixture",label:"Spotify · David",supported:false}];
+              {id:"spotify--fixture",label:"Spotify · David",supported:albumCatalog}];
             const source=sources.find(s=>s.id===id)||null;
             const anchor={uri:"apple_music--fixture://artist/seed",name:"Eagles",media_type:"artist"};
             const artist={uri:"apple_music--fixture://artist/related",name:"Related Artist",media_type:"artist"};
             const active=!!seed&&!!source?.supported;
             planRequests.push({q,profile,provider,id,seed});
-            json={query:q,profile,provider,sources,source,plan:{state:"structured",
+            if(albumCatalog){
+              json={query:q,profile,provider,sources,source,library_supported:profile==="all"&&provider==="all",
+                plan:{state:"structured",facets:[{kind:"genre",value:"jazz",concept:"jazz"},
+                  {kind:"occasion",value:"a quiet evening",concept:"quiet evening"}],artist:"",
+                  era:{from:1960,to:1969},route:"library_genre_era"},
+                seeds:[],selected:null,artists:[],sections:[],genre:null,
+                items:source?[{uri:id+"://album/catalog",name:"Catalog Jazz Album",media_type:"album",
+                  year:1965,catalog_queries:["jazz 1960s"],
+                  plan_evidence:{matched:[{kind:"genre",value:"jazz",origin:"genre_metadata",phrase:"Jazz"},
+                    {kind:"era",value:"1960–1969",origin:"release_year",phrase:"1965"}],
+                    missing:[{kind:"occasion",value:"a quiet evening"}]}}]:[],
+                catalog:source?{sections:[{query:"jazz 1960s",status:"returned",scanned:2,count:1,
+                  unknown_year:0,outside_era:1,other_release:0},{query:"jazz",status:"empty_or_unconfirmed",
+                  scanned:0,count:0,unknown_year:0,outside_era:0,other_release:0}],
+                  unique_count:1,returned_count:1,account_catalog_may_be_incomplete:true}:null,
+                status:source?"returned":"choose_source"};
+            }else json={query:q,profile,provider,sources,source,plan:{state:"structured",
               facets:[{kind:"genre",value:"acoustic rock",concept:"acoustic rock"},
                 {kind:"mood",value:"mellow",concept:"relaxing"}],artist:"Eagles",
               era:{from:1970,to:1979},route:"related_albums"},
@@ -520,6 +537,17 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator(".plan-intent").waitFor({state:"detached"});
         await page.waitForFunction(()=>document.querySelector("#searchBody [data-search-kind]")!==null);
         assert.ok(catalogRequests.includes("mellow acoustic rock from the 1970s similar to Eagles"));
+        assert.equal(playRequests.length,playCount);
+        await page.locator("#clearSearch").click();
+        await page.locator("#searchInput").fill("jazz from the 1960s for a quiet evening");
+        await page.locator(".plan-facets").filter({hasText:"release era: 1960–1969"}).waitFor();
+        assert.equal(planRequests.at(-1).id,"");
+        await page.locator("[data-plan-source]").filter({hasText:"Apple Music"}).click();
+        await page.locator(".plan-catalog").filter({hasText:"1 of 2 scanned"}).waitFor();
+        assert.equal(planRequests.at(-1).id,"apple_music--fixture");
+        assert.equal(planRequests.at(-1).seed,"");
+        await page.locator(".plan-evidence").filter({hasText:"Unconfirmed: a quiet evening"}).waitFor();
+        await page.locator('#searchBody [data-search-kind="albums"] .playable').filter({hasText:"Catalog Jazz Album"}).waitFor();
         assert.equal(playRequests.length,playCount);
         // Restore Everyone before continuing the existing short-input scope tests.
         await page.locator("#searchOptions > summary").click();
