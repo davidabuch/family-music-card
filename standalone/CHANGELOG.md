@@ -1,3 +1,10 @@
+## 0.2.97 — Flexible compound discovery clauses
+
+- Recognize a single explicit release period before or after supported context and artist relation clauses.
+- Preserve compound listening occasions such as dinner party and quiet evening without treating album metadata as mood evidence.
+- Support explicitly requested albums by related artists without inventing a genre, retaining exact scoped selection, bounds and literal search.
+- Keep simple artist, genre and ordinary catalog searches on their existing routes; reject unparsed, negative and ambiguous constraints.
+
 ## 0.2.96 — Compound music discovery planner
 
 - Interpret bounded combined genre, mood, listening context, release era and single similar-artist seed requests. Preserve the original and refuse unsupported constraints.

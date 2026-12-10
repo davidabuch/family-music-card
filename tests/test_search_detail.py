@@ -1011,6 +1011,13 @@ def test_compound_plan_no_reads_before_explicit_scope_and_unsupported_paths(monk
     with pytest.raises(ValueError):
         server.search_plan(PLAN_QUERY, "david", source=APPLE, seed=f"{ALEXIS}://artist/1")
     assert server.search_plan("no jazz similar to Miles Davis")["status"] == "unsupported"
+    for query in ("classic rock from the 1970s for a dinner party",
+                  "jazz from the 1960s for a quiet evening"):
+        planned = server.search_plan(query)
+        assert planned["status"] == "choose_library" and planned["query"] == query
+        assert server.search_plan(query, "david")["status"] == "scope_unsupported"
+    related = server.search_plan("albums by artists similar to the Eagles from the 1970s")
+    assert related["status"] == "choose_source" and not related["plan"]["facets"]
     assert server.search_plan("mellow rock from 1970s", "david")["status"] == (
         "scope_unsupported"
     )

@@ -127,6 +127,16 @@ def test_nonstructured_queries_do_not_rerank_or_claim_facets(query):
      "library_genre_era"),
     ("chill classic rock from the 1980s", "", {"from": 1980, "to": 1989},
      "library_genre_era"),
+    ("classic rock from the 1970s for a dinner party", "",
+     {"from": 1970, "to": 1979}, "library_genre_era"),
+    ("jazz from the 1960s for a quiet evening", "",
+     {"from": 1960, "to": 1969}, "library_genre_era"),
+    ("rock similar to Eagles from 1970s", "Eagles",
+     {"from": 1970, "to": 1979}, "related_albums"),
+    ("Find calm jazz like Miles Davis from 1960s for dinner", "Miles Davis",
+     {"from": 1960, "to": 1969}, "related_albums"),
+    ("jazz albums from 1970s for dinner", "",
+     {"from": 1970, "to": 1979}, "library_genre_era"),
 ])
 def test_compound_planner_complete_grammar(query, artist, era, route):
     plan = context_search.interpret_plan(query)
@@ -141,7 +151,12 @@ def test_compound_planner_complete_grammar(query, artist, era, route):
     "relaxing jazz for dinner", "rock albums from 1970s", "artists similar to Eagles",
     "mellow rock from 1973s", "mellow rock from 1970s similar to",
     "jazz from 1970s similar to Eagles without vocals",
-    "rock similar to Eagles or Fleetwood Mac", "rock similar to Eagles from 1970s",
+    "rock similar to Eagles or Fleetwood Mac",
+    "jazz from 1970s for dinner from 1980s",
+    "rock similar to Eagles from 1973s",
+    "albums by artists similar to Eagles or Fleetwood Mac from 1970s",
+    "songs by artists similar to Eagles from 1970s",
+    "jazz from 1970s for a dinner party without vocals",
     "rock with strings from 1970s similar to Eagles", "only jazz similar to Miles Davis",
     "mellow rock from 1970s similar to Eagles with acoustic guitars",
 ])
@@ -159,3 +174,40 @@ def test_compound_metadata_evidence_never_confuses_broad_genre_or_mood():
     assert exact["missing"] == [{"kind": "mood", "value": "mellow"}]
     unknown = context_search.plan_album_evidence(plan, [], None, False)
     assert not unknown["matched"] and len(unknown["missing"]) == 4
+
+@pytest.mark.parametrize(("query", "artist", "era"), [
+    ("albums by artists similar to the Eagles from the 1970s", "the Eagles",
+     {"from": 1970, "to": 1979}),
+    ("Show albums from bands like Fleetwood Mac", "Fleetwood Mac", None),
+    ("albums by artists similar to Miles Davis from 1965", "Miles Davis",
+     {"from": 1965, "to": 1965}),
+])
+def test_explicit_related_album_intent_without_invented_genre(query, artist, era):
+    plan = context_search.interpret_plan(query)
+    assert plan == {"state": "structured", "facets": [], "era": era,
+                    "artist": artist, "route": "related_albums"}
+
+
+@pytest.mark.parametrize(("query", "concept"), [
+    ("classic rock from the 1970s for a dinner party", "dinner party"),
+    ("jazz from the 1960s for a quiet evening", "quiet evening"),
+])
+def test_combined_context_keeps_full_occasion_unconfirmed_on_albums(query, concept):
+    plan = context_search.interpret_plan(query)
+    assert plan["facets"][1]["kind"] == "occasion"
+    assert plan["facets"][1]["concept"] == concept
+    evidence = context_search.plan_album_evidence(
+        plan, [plan["facets"][0]["concept"]], plan["era"]["from"], False,
+    )
+    assert [m["kind"] for m in evidence["matched"]] == ["genre", "era"]
+    assert evidence["missing"] == [{"kind": "occasion", "value": plan["facets"][1]["value"]}]
+
+
+def test_related_album_occasion_after_seed_remains_explicit():
+    plan = context_search.interpret_plan(
+        "albums by artists similar to Miles Davis from 1960s for a quiet evening",
+    )
+    assert plan["artist"] == "Miles Davis"
+    assert plan["facets"] == [
+        {"kind": "occasion", "value": "a quiet evening", "concept": "quiet evening"},
+    ]
