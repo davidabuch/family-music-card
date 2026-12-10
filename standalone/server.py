@@ -64,7 +64,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.89"
+APP_VERSION = "0.2.90"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1188,6 +1188,103 @@ def _filter_era_albums(result: dict[str, Any], era: tuple[int, int]) -> None:
     result["era"] = stats
 
 
+def search_genre(query: str, profile: str = "all", provider: str = "all",
+                 kind: str = "tracks", genre_id: str = "",
+                 era: str = "") -> dict[str, Any]:
+    """Browse verified shared-library genre associations, not provider catalogs."""
+    query = query.strip()
+    if not query or len(query) > 80:
+        raise ValueError("Genre search requires 1–80 characters")
+    if profile not in ("all", *FAVORITE_ACCOUNT_INSTANCES):
+        raise ValueError("Unknown search profile")
+    if provider not in ("all", "apple", "spotify"):
+        raise ValueError("Unknown search provider")
+    if kind not in ("artists", "albums", "tracks"):
+        raise ValueError("Unknown genre media kind")
+    era_range = _parse_album_era(era)
+    if era_range is not None and kind != "albums":
+        raise ValueError("Genre era browsing requires albums")
+    if genre_id and not re.fullmatch(r"[1-9][0-9]{0,9}", genre_id):
+        raise ValueError("Invalid genre identity")
+    result: dict[str, Any] = {
+        "query": query, "kind": kind, "era_range": era, "choices": [],
+        "selected": None, "items": [], "status": "choose_genre",
+        "scope": "shared_library", "limited": False,
+    }
+    # Genres are a shared library taxonomy. A provider parameter on the
+    # genre listing itself does not establish family account ownership.
+    if profile != "all" or provider != "all":
+        result["status"] = "scope_unsupported"
+        return result
+    try:
+        rows = client.command("music/genres/library_items", search=query,
+                              content_type="music", hide_empty=True,
+                              limit=26, offset=0, summary=False)
+        if not isinstance(rows, list):
+            raise MAError("Unexpected genre listing")
+    except (MAError, TimeoutError, ValueError, OSError):
+        result["status"] = "request_failed"
+        return result
+    seen: set[str] = set()
+    choices = result["choices"]
+    result["limited"] = len(rows) > 25
+    for raw in rows[:25]:
+        if not isinstance(raw, dict) or raw.get("media_type") != "genre":
+            continue
+        # The native query is restricted to music; reject conflicting
+        # taxonomy metadata and unverifiable non-library identities.
+        if raw.get("content_type", "music") != "music":
+            continue
+        uri = raw.get("uri", "")
+        match = re.fullmatch(r"library://genre/([1-9][0-9]{0,9})",
+                             uri if isinstance(uri, str) else "")
+        name = raw.get("name")
+        if not match or not isinstance(name, str) or not name.strip():
+            continue
+        ident = match[1]
+        if ident in seen:
+            continue
+        seen.add(ident)
+        choices.append({"id": ident, "name": name[:160]})
+    if not genre_id:
+        if not choices:
+            result["status"] = "empty_or_unconfirmed"
+        return result
+    chosen = next((g for g in choices if g["id"] == genre_id), None)
+    if chosen is None:
+        raise ValueError("Genre is not in the verified search results")
+    result["selected"] = chosen
+    cap = 200 if era_range is not None else 100
+    try:
+        rows = client.command(f"music/{kind}/library_items", genre=int(genre_id),
+                              limit=cap + 1, offset=0, summary=False)
+        if not isinstance(rows, list):
+            raise MAError("Unexpected genre media listing")
+        result["limited"] = result["limited"] or len(rows) > cap
+        media_type = {"artists": "artist", "albums": "album", "tracks": "track"}[kind]
+        seen.clear()
+        for raw in rows[:cap]:
+            item = _detail_item(raw, "library", media_type)
+            if not item or not re.fullmatch(
+                    rf"library://{media_type}/[0-9]+", item.get("uri", "")):
+                result["limited"] = True
+                continue
+            if item["uri"] in seen:
+                continue
+            seen.add(item["uri"])
+            result["items"].append(item)
+        if era_range is not None:
+            filtered = {"albums": result["items"]}
+            _filter_era_albums(filtered, era_range)
+            result["items"] = filtered["albums"]
+            result["era_stats"] = filtered["era"]
+        result["status"] = ("limited" if result["limited"] else
+                            "returned" if result["items"] else "empty_or_unconfirmed")
+    except (MAError, TimeoutError, ValueError, OSError):
+        result["status"] = "request_failed"
+    return result
+
+
 def search_detail(uri: str, profile: str = "all", provider: str = "all",
                   source_hint: str = "", catalog: str = "",
                   era: str = "") -> dict[str, Any]:
@@ -1948,7 +2045,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         is_search = urllib.parse.urlsplit(self.path).path in (
-            "/api/search", "/api/search-stream", "/api/search-detail", "/api/search-discovery"
+            "/api/search", "/api/search-stream", "/api/search-detail", "/api/search-discovery",
+            "/api/search-genre"
         )
         if is_search and not SEARCH_REQUEST_SLOTS.acquire(timeout=0.25):
             self._send_json({"error": "Search is busy; try again shortly"},
@@ -2097,6 +2195,15 @@ class Handler(BaseHTTPRequestHandler):
                                                  query.get("provider", ["all"])[0],
                                                  query.get("source", [""])[0],
                                                  query.get("catalog", [""])[0]))
+                return
+            if path == "/api/search-genre":
+                query = self._query()
+                self._send_json(search_genre(query.get("q", [""])[0],
+                                              query.get("profile", ["all"])[0],
+                                              query.get("provider", ["all"])[0],
+                                              query.get("kind", ["tracks"])[0],
+                                              query.get("genre", [""])[0],
+                                              query.get("era", [""])[0]))
                 return
             if path == "/api/search-detail":
                 query = self._query()
