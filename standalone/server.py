@@ -18,8 +18,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -43,6 +46,7 @@ REQUEST_TIMEOUT_SECONDS = 15
 MAX_CONCURRENT_REQUESTS = 6
 API_REQUEST_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
 SEARCH_REQUEST_SLOTS = threading.BoundedSemaphore(2)
+PROGRESSIVE_SEARCH_SLOT = threading.BoundedSemaphore(1)
 SEARCH_CACHE = SearchCache()
 ARTWORK_CACHE_TTL = 3600
 ARTWORK_CACHE_MAX_BYTES = 24 * 1024 * 1024
@@ -1151,6 +1155,121 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
     return result
 
 
+PROGRESSIVE_SOURCES = ("library", "apple_music", "spotify")
+PROGRESSIVE_KINDS = ("artists", "albums", "tracks", "playlists", "radio")
+
+
+def _progressive_allowed(query: str, provider: str, profile: str) -> bool:
+    return (provider == profile == "all" and 3 <= len(query) <= 160
+            and not re.match(r"^[a-z][a-z0-9+.-]*:", query, re.I))
+
+
+def _shared_search_candidates(term: str, providers: list[str],
+                              limit: int) -> dict[str, Any]:
+    raw = client.command("music/search", search_query=term,
+                         media_types=["artist", "album", "track", "playlist", "radio"],
+                         limit=limit, providers=providers)
+    if not isinstance(raw, dict):
+        raise MAError("Unexpected search response")
+    result: dict[str, Any] = {}
+    for kind in PROGRESSIVE_KINDS:
+        items = raw.get(kind, [])
+        if not isinstance(items, list):
+            raise MAError("Unexpected search category")
+        result[kind] = []
+        for item in items[:limit]:
+            if not isinstance(item, dict):
+                continue
+            uri = item.get("uri", "")
+            scheme = uri.split("://", 1)[0].split("--", 1)[0] if isinstance(uri, str) else ""
+            if scheme in providers and "://" in uri:
+                result[kind].append(_normalize_search_item(item))
+    return result
+
+
+def _merge_progressive_parts(parts: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    # Stable library / Apple / Spotify ordering regardless of arrival order.
+    # Rank and consolidate once across original candidates, not ranked snapshots.
+    return {
+        kind: [item for row in zip_longest(
+            *(parts[source].get(kind, []) for source in PROGRESSIVE_SOURCES if source in parts)
+        ) for item in row if item is not None]
+        for kind in PROGRESSIVE_KINDS
+    }
+
+
+def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None],
+                              limit: int = 40) -> dict[str, Any]:
+    """Read-only Everyone catalog, with independently completed source snapshots."""
+    if not _progressive_allowed(query, "all", "all"):
+        raise ValueError("Progressive search requires ordinary shared catalog text")
+    started = time.monotonic()
+    parts: dict[str, dict[str, Any]] = {}
+    states = dict.fromkeys(PROGRESSIVE_SOURCES, "pending")
+    timings: dict[str, int] = {}
+
+    def retrieve(source: str) -> tuple[dict[str, Any] | None, int]:
+        begin = time.monotonic()
+        try:
+            data = _shared_search_candidates(query, [source], limit)
+        except (MAError, TimeoutError, ValueError, OSError):
+            data = None
+        return data, round((time.monotonic() - begin) * 1000)
+
+    def snapshot(data: dict[str, Any], *, final: bool) -> dict[str, Any]:
+        uncertain = any(value in ("request_failed", "empty_or_unconfirmed")
+                        for value in states.values())
+        data["search_meta"] = {
+            "engine": "2", "stage": "full" if final else "stream",
+            "status": "partial" if uncertain or data.get("search_meta", {}).get("status")
+            == "partial" else "results",
+            "source_states": dict(states), "source_ms": dict(timings),
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
+            "catalog_completeness_unverified": True,
+        }
+        return data
+
+    def receive(source: str, outcome: tuple[dict[str, Any] | None, int]) -> None:
+        data, elapsed = outcome
+        timings[source] = elapsed
+        if data is None:
+            states[source] = "request_failed"
+        else:
+            parts[source] = data
+            states[source] = ("results_returned" if any(data.values()) else
+                              "no_library_matches" if source == "library" else
+                              "empty_or_unconfirmed")
+        emit(snapshot(rank(query, _merge_progressive_parts(parts), limit), final=False))
+
+    # One admitted progressive request, two catalog workers maximum. The
+    # library starts first; no provider request is made for each keystroke.
+    receive("library", retrieve("library"))
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="catalog-search") as pool:
+        futures = {pool.submit(retrieve, source): source for source in PROGRESSIVE_SOURCES[1:]}
+        for future in as_completed(futures):
+            receive(futures[future], future.result())
+
+    combined = _merge_progressive_parts(parts)
+    if "request_failed" in states.values() or "empty_or_unconfirmed" in states.values():
+        return snapshot(rank(query, combined, limit), final=True)
+
+    # Preserve the existing bounded alternative-query behavior, without
+    # repeating the original aggregate query. Never retry a failed service.
+    def fallback(term: str) -> dict[str, Any]:
+        if term == query:
+            return combined
+        return _shared_search_candidates(term, list(PROGRESSIVE_SOURCES), limit)
+
+    final = enhanced_search(query, fallback, limit, (MAError, TimeoutError, OSError))
+    return snapshot(final, final=True)
+
+
+def cached_progressive_search(query: str,
+                              emit: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    return SEARCH_CACHE.get_or_load(("progressive", query, "all", "all", 40),
+                                    lambda: progressive_shared_search(query, emit))
+
+
 def cached_search_v2(query: str, provider: str = "all", limit: int = 40,
                      profile: str = "all") -> dict[str, Any]:
     """Do not share cache entries across query, profile, provider or limit."""
@@ -1402,7 +1521,7 @@ class Handler(BaseHTTPRequestHandler):
         return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
 
     def do_GET(self) -> None:  # noqa: N802
-        is_search = urllib.parse.urlsplit(self.path).path == "/api/search"
+        is_search = urllib.parse.urlsplit(self.path).path in ("/api/search", "/api/search-stream")
         if is_search and not SEARCH_REQUEST_SLOTS.acquire(timeout=0.25):
             self._send_json({"error": "Search is busy; try again shortly"},
                             HTTPStatus.SERVICE_UNAVAILABLE)
@@ -1417,6 +1536,48 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if is_search:
                 SEARCH_REQUEST_SLOTS.release()
+
+    def _serve_search_stream(self) -> None:
+        query = self._query()
+        term = query.get("q", [""])[0].strip()
+        if not _progressive_allowed(term, query.get("provider", ["all"])[0],
+                                    query.get("profile", ["all"])[0]):
+            self._send_json({"error": "Progressive search requires shared catalog text"},
+                            HTTPStatus.BAD_REQUEST)
+            return
+        if not PROGRESSIVE_SEARCH_SLOT.acquire(blocking=False):
+            self._send_json({"error": "Catalog search is busy; try again shortly"},
+                            HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        try:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("X-Family-Music-Version", APP_VERSION)
+            self.end_headers()
+            self.close_connection = True
+
+            def send(event: str, data: dict[str, Any]) -> None:
+                self.wfile.write(_json_bytes({"event": event, "data": data}) + b"\n")
+                self.wfile.flush()
+
+            try:
+                final = cached_progressive_search(term, lambda data: send("snapshot", data))
+                send("complete", final)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                # A canceled browser cannot receive another frame. Worker lifetime
+                # remains bounded by the existing MA HTTP timeout.
+                return
+            except Exception:
+                # Do not expose upstream credentials or raw exception text.
+                try:
+                    send("error", {"error": "Catalog search interrupted; try again"})
+                except OSError:
+                    pass
+        finally:
+            PROGRESSIVE_SEARCH_SLOT.release()
 
     def _do_GET(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
@@ -1500,6 +1661,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 _require_allowed_destination(queue_id)
                 self._send_json(recents(queue_id))
+                return
+            if path == "/api/search-stream":
+                self._serve_search_stream()
                 return
             if path == "/api/search":
                 query = self._query()
