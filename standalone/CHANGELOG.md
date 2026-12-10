@@ -1,3 +1,9 @@
+## 0.2.91 — Native genre taxonomy compatibility
+
+- Accept MA 2.10.15's null music/general taxonomy while rejecting explicit spoken-word taxonomies.
+- Distinguish received-but-unverified genre rows from genuine empty native listings and report bounded evidence counts.
+- Preserve verified identity, library scope and era filtering. No database modifications.
+
 ## 0.2.90 — Library genre discovery
 
 - Recognize explicit genre searches and common style phrases such as classic rock from the 1970s.
