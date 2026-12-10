@@ -1457,7 +1457,7 @@ function backSearchDetail() {
 function eraDetailMarkup(context) {
   const era = context.data?.era;
   const label = eraLabel(context.era);
-  let summary = "Reported album release years, not original song recording dates.";
+  let summary = "Reported album release years may refer to the original album, not this edition or song recording dates.";
   if (era?.choose_source) summary = "Choose a catalog above to see albums released in this period.";
   else if (era && context.data?.section_states?.albums !== "request_failed") {
     summary = era.matched + " matching albums from " + era.scanned + " verified catalog entries. " +
@@ -1502,11 +1502,11 @@ function renderArtistDetail(context) {
   if (!context.era) add(data?.tracks_label || "Top songs","tracks",tracks,"top_tracks",true);
   const albumGroups = [
     ["Albums","album"], ["Singles and EPs","single"], ["Compilations","compilation"],
-    ["Live albums","live"], ["Other releases","other"]
+    ["Live albums","live"], ["Soundtracks","soundtrack"], ["Other releases","other"]
   ];
   for (const [title,type] of albumGroups) {
     const group = albums.filter(album => type === "other"
-      ? !["album","single","ep","compilation","live"].includes(album.album_type)
+      ? !["album","single","ep","compilation","live","soundtrack"].includes(album.album_type)
       : type === "single" ? ["single","ep"].includes(album.album_type) : album.album_type === type);
     if (group.length) add(title,"albums",group,"");
   }
