@@ -252,8 +252,8 @@ def interpret_plan(query: str) -> dict[str, Any]:
         text, artist = relation.groups()
         artist = artist.strip()
         if (not artist or len(artist) > 80 or "," in artist
-                or re.search(r"\b(?:similar to|from|released in|with|and|or|but|during|for|in (?:the )?\d{4}s?)\b",
-                                 artist, re.I)):
+                or re.search(r"\b(?:similar to|from|released in|with|and|or|but|during|for|"
+                             r"in (?:the )?\d{4}s?)\b", artist, re.I)):
             return result
     period = re.search(r"\s+(?:from|in|released in)\s+(?:the\s+)?"
                        r"((?:18|19|20)\d{2})(s?)$", text, re.I)
