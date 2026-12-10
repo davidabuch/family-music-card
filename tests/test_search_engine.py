@@ -530,3 +530,71 @@ def test_combined_exact_aliases_keep_full_phrase_and_credit():
     for query, expected in (("ACDC Thunderstruck", "track/acdc"),
                             ("Hey Jude The Beatles", "track/beatles")):
         assert rank(query, raw, 40)["top_result"]["item"]["uri"] == expected
+
+
+def test_name_only_apple_artist_is_not_a_selectable_catalog_identity():
+    stub = media("apple_music--account://artist/Example Band", "Example Band")
+    real = media("apple_music--account://artist/123456", "Example Band")
+    other = media("apple_music--account://artist/654321", "Example Band")
+    tracks = [{"uri": "apple_music://track/12", "name": "Recording",
+               "artists": [stub]}]
+    result = rank("Example Band", {"artists": [stub, real, other], "tracks": tracks}, 40)
+    assert [i["uri"] for i in result["artists"]] == [real["uri"], other["uri"]]
+    assert result["top_result"]["item"]["uri"] == real["uri"]
+    assert result["tracks"][0]["artists"] == [stub]
+    assert not rank("Example Band", {"artists": [stub]}, 40)["artists"]
+    # Actual library and native numeric identities are not discarded.
+    numeric = media("apple_music://artist/1234", "1234")
+    assert rank("1234", {"artists": [numeric]}, 40)["artists"] == [numeric]
+
+
+def test_weak_artist_loses_to_independently_corroborated_exact_song():
+    namesake = media("spotify--account://artist/namesake", "An Exact Title")
+    album = media("spotify--account://album/1", "Something Else", "An Exact Title")
+    songs = [media("spotify--account://track/cover", "An Exact Title", "Cover Artist"),
+             media("apple_music://track/10", "An Exact Title", "Recording Artist"),
+             media("spotify--account://track/11", "An Exact Title", "Recording Artist")]
+    result = rank("An Exact Title", {"artists": [namesake], "albums": [album],
+                                     "tracks": songs}, 40)
+    assert result["top_result"]["kind"] == "tracks"
+    assert result["top_result"]["item"]["uri"] == songs[1]["uri"]
+    assert result["artists"] == [namesake]
+    assert len(result["tracks"]) == len(songs)
+
+
+def test_corroborated_album_beats_single_service_namesake_and_song():
+    title = "Another Exact Title"
+    namesake = media("spotify--account://artist/namesake", title)
+    albums = [media("spotify--account://album/1", title, "Album Artist"),
+              media("apple_music://album/2", title, "Album Artist"),
+              media("apple_music://album/3", title, "Album Artist")]
+    songs = [media("spotify--account://track/1", title, "Song Artist")]
+    result = rank(title, {"artists": [namesake], "albums": albums, "tracks": songs}, 40)
+    assert result["top_result"]["kind"] == "albums"
+    assert result["top_result"]["item"]["uri"] == albums[0]["uri"]
+
+
+def test_collision_rule_preserves_corroborated_artist_and_self_titled_records():
+    name = "An Established Band"
+    artist = media("spotify--account://artist/band", name)
+    tracks = [media("spotify--account://track/1", "First Song", name),
+              media("apple_music://track/2", "Second Song", name),
+              media("spotify--account://track/3", name, "Different Artist"),
+              media("apple_music://track/4", name, "Different Artist")]
+    result = rank(name, {"artists": [artist], "tracks": tracks}, 40)
+    assert result["top_result"]["item"]["uri"] == artist["uri"]
+    albums = [media("spotify--account://album/1", name, name),
+              media("apple_music://album/2", name, name)]
+    result = rank(name, {"artists": [artist], "albums": albums}, 40)
+    assert result["top_result"]["item"]["uri"] == artist["uri"]
+
+
+def test_single_service_or_unavailable_copies_do_not_override_exact_artist():
+    title = "An Ambiguous Name"
+    artist = media("spotify--account://artist/1", title)
+    tracks = [media("spotify--a://track/1", title, "Other Artist"),
+              media("spotify--b://track/2", title, "Other Artist"),
+              {**media("apple_music://track/3", title, "Other Artist"),
+               "search_availability": "reported_unavailable"}]
+    result = rank(title, {"artists": [artist], "tracks": tracks}, 40)
+    assert result["top_result"]["item"]["uri"] == artist["uri"]

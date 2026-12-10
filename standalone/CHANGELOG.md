@@ -1,3 +1,9 @@
+## 0.2.101 — Live audit: exact-title collisions and artist identity
+
+- Omit known Apple Music name-only artist credit stubs from selectable Search 2.0 artist results, preserving nested credit evidence and real native identities.
+- Resolve weak exact-artist/title collisions only with independently corroborated same-title and same-credit native records across two services. Keep established artist and self-titled behavior, distinct editions, existing scope and playback identities.
+- Record the initial 60-case live discovery audit and targeted regression fixtures. Remaining spelling, playlist, genre coverage and mood evidence limitations are tracked separately.
+
 ## 0.2.100 — Corroborated compound artist selection
 
 - Reuse existing Search 2.0 artist relevance and album/song credit ranking for compound related-artist seed choices.
