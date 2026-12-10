@@ -2041,8 +2041,10 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
         _plan_related_albums(result, source, seed, profile, provider, deadline)
         return result
     try:
+        # Global MA search suppresses library-mapped artist identities. Restore
+        # only explicitly available mappings for the selected native instance.
         raw = client.command("music/search", search_query=plan["artist"], media_types=["artist"],
-                             limit=20, providers=[source])
+                             limit=20, providers=["library", source])
         if not isinstance(raw, dict) or not isinstance(raw.get("artists"), list):
             raise MAError("Unexpected artist seed response")
         rows = raw["artists"]
@@ -2050,7 +2052,11 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
         seen = set()
         for row in rows[:20]:
             entry = _plan_native_item(row, source, "artist")
-            if not entry:
+            if (not entry and isinstance(row, dict)
+                    and str(row.get("uri", "")).startswith("library://artist/")
+                    and any(m.get("available") is True for m in _detail_mappings(row, source))):
+                entry = _detail_item(row, source, "artist")
+            if not entry or not entry.get("name"):
                 result["limited"] = True
                 continue
             if entry["uri"] not in seen:
