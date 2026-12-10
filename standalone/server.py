@@ -32,20 +32,22 @@ try:
         interpret_context,
         interpret_plan,
         plan_album_evidence,
+        plan_album_rank,
         rank_context,
         select_context_categories,
     )
-    from standalone.search_engine import SearchCache, enhanced_search, rank
+    from standalone.search_engine import SearchCache, canonical, enhanced_search, match_score, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
     from context_search import (
         interpret_context,
         interpret_plan,
         plan_album_evidence,
+        plan_album_rank,
         rank_context,
         select_context_categories,
     )
-    from search_engine import SearchCache, enhanced_search, rank
+    from search_engine import SearchCache, canonical, enhanced_search, match_score, rank
     from temporary_groups import Observation, TemporaryGroups
 
 ROOT = Path(__file__).resolve().parent
@@ -78,7 +80,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.98"
+APP_VERSION = "0.2.99"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1967,8 +1969,7 @@ def _plan_related_albums(result: dict[str, Any], source: str, seed: str,
         except (MAError, TimeoutError, ValueError, OSError):
             section["status"] = "request_failed"
             result["limited"] = True
-    ranked = sorted(entries.values(), key=lambda x: len(x["plan_evidence"]["matched"]),
-                    reverse=True)
+    ranked = sorted(entries.values(), key=plan_album_rank, reverse=True)
     result["unique_count"] = len(ranked)
     result["items"] = ranked[:60]
     result["limited"] = result["limited"] or len(ranked) > 60
@@ -1979,15 +1980,28 @@ def _plan_related_albums(result: dict[str, Any], source: str, seed: str,
                             "returned" if ranked else "empty_or_unconfirmed")
 
 
-def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -> None:
-    """Retrieve bounded native albums for a genre/era plan, with metadata evidence."""
-    plan = result["plan"]
+def _plan_catalog_terms(plan: dict[str, Any], source: str) -> list[str]:
     genre = next(f["concept"] for f in plan["facets"] if f["kind"] == "genre")
     era = plan["era"]
     period = str(era["from"]) + ("s" if era["to"] != era["from"] else "")
-    # Search vocabulary selects candidates, never establishes genre or year evidence.
-    # Use only the selected instance, with no library or cross-account fallback.
-    terms = [f"{genre} {period}", genre]
+    # Spotify's documented year field applies to albums; genre: does not.
+    # MA 2.10.15 passes these terms through to the provider search.
+    if source.startswith("spotify--"):
+        year = str(era["from"]) if era["from"] == era["to"] else (
+            f"{era['from']}-{era['to']}"
+        )
+        first = f"{genre} year:{year}"
+    else:
+        first = f"{genre} albums {period}"
+    return [first, f"{genre} {period}", genre]
+
+
+def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -> None:
+    """Retrieve bounded native albums for a genre/era plan, with metadata evidence."""
+    plan = result["plan"]
+    era = plan["era"]
+    # Retrieval terms select candidates, never establish genre or year evidence.
+    terms = _plan_catalog_terms(plan, source)
     catalog: dict[str, Any] = {
         "sections": [], "unique_count": 0, "returned_count": 0,
         "account_catalog_may_be_incomplete": True,
@@ -2040,8 +2054,7 @@ def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -
         except (MAError, TimeoutError, ValueError, OSError):
             section["status"] = "request_failed"
             result["limited"] = True
-    ranked = sorted(by_uri.values(), key=lambda x: len(x["plan_evidence"]["matched"]),
-                    reverse=True)
+    ranked = sorted(by_uri.values(), key=plan_album_rank, reverse=True)
     result["items"] = ranked
     result["unique_count"] = catalog["unique_count"] = catalog["returned_count"] = len(ranked)
     if not completed and all(s["status"] == "request_failed" for s in catalog["sections"]):
@@ -2107,8 +2120,8 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
         for entry in data["items"]:
             selected_name = data["selected"]["name"]
             evidence = plan_album_evidence(plan, [selected_name], entry.get("year"), False)
-            for match in evidence["matched"]:
-                if match["kind"] == "genre":
+            for match in evidence["matched"] + evidence["supporting"]:
+                if match["kind"] in ("genre", "genre_family"):
                     match["origin"] = "library_taxonomy"
             result["items"].append({**entry, "plan_evidence": evidence})
         result["unique_count"] = len(result["items"])
@@ -2139,19 +2152,28 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
             raise MAError("Unexpected artist seed response")
         rows = raw["artists"]
         result["limited"] = len(rows) >= 20
-        seen = set()
+        by_uri: dict[str, dict[str, Any]] = {}
         for row in rows[:20]:
             entry = _plan_native_item(row, source, "artist")
-            if (not entry and isinstance(row, dict)
-                    and str(row.get("uri", "")).startswith("library://artist/")
-                    and any(m.get("available") is True for m in _detail_mappings(row, source))):
+            linked = (isinstance(row, dict)
+                      and bool(re.fullmatch(r"library://artist/[0-9]+", str(row.get("uri", ""))))
+                      and any(m.get("available") is True for m in _detail_mappings(row, source)))
+            if not entry and linked:
                 entry = _detail_item(row, source, "artist")
             if not entry or not entry.get("name"):
                 result["limited"] = True
                 continue
-            if entry["uri"] not in seen:
-                result["seeds"].append(entry)
-                seen.add(entry["uri"])
+            existing = by_uri.setdefault(entry["uri"], entry)
+            if linked:
+                existing["seed_library_mapping"] = True
+        name = canonical(plan["artist"])
+        # Same-name identities remain distinct. A verified shared-library
+        # mapping only breaks ties in name relevance; never auto-select a seed.
+        result["seeds"] = sorted(
+            by_uri.values(),
+            key=lambda x: (match_score(name, x["name"]), bool(x.get("seed_library_mapping"))),
+            reverse=True,
+        )
         result["status"] = "choose_seed" if result["seeds"] else "empty_or_unconfirmed"
     except (MAError, TimeoutError, ValueError, OSError):
         result["status"] = "request_failed"

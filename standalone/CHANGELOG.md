@@ -1,3 +1,10 @@
+## 0.2.99 — Provider-aware discovery relevance
+
+- Use Spotify's documented album release-year field and Apple album-specific retrieval phrasing before the existing genre/era and genre-only searches, under the same admission deadline.
+- Rank exact verified genre evidence first, broader native genre-family labels second, and unconfirmed candidates after; broader labels never satisfy a narrower request.
+- Rank exact artist names and verified shared-library links before ambiguous alternatives while retaining every native identity and explicit seed choice.
+- Preserve exact provenance, provider isolation, existing search/playback behavior, and honest mood/occasion limitations.
+
 ## 0.2.98 — Scoped streaming album discovery
 
 - Offer explicit streaming-account selection as an alternative to shared-library genre/era discovery.

@@ -211,3 +211,35 @@ def test_related_album_occasion_after_seed_remains_explicit():
     assert plan["facets"] == [
         {"kind": "occasion", "value": "a quiet evening", "concept": "quiet evening"},
     ]
+
+
+
+@pytest.mark.parametrize(("query", "genres", "phrase"), [
+    ("classic rock from 1970s for dinner", ["Rock"], "Rock"),
+    ("smooth jazz from 1960s for dinner", ["Jazz"], "Jazz"),
+    ("mellow acoustic folk from 1990s", ["Folk"], "Folk"),
+    ("classic rock from 1970s for dinner", ["Classical", "Hard Rock"], None),
+    ("classic rock from 1970s for dinner", ["Classic Rock", "Rock"], None),
+])
+def test_broader_genre_is_supporting_not_full_evidence(query, genres, phrase):
+    plan = context_search.interpret_plan(query)
+    evidence = context_search.plan_album_evidence(plan, genres, plan["era"]["from"], False)
+    if phrase:
+        assert evidence["supporting"] == [
+            {"kind": "genre_family", "value": plan["facets"][0]["value"],
+             "origin": "genre_metadata", "phrase": phrase},
+        ]
+        assert "genre" in {m["kind"] for m in evidence["missing"]}
+    else:
+        assert not evidence["supporting"]
+    assert all(m["kind"] != "occasion" and m["kind"] != "mood" for m in evidence["matched"])
+
+
+def test_plan_rank_exact_before_broader_before_unconfirmed():
+    plan = context_search.interpret_plan("classic rock from 1970s for dinner")
+    rows = [{"name": name,
+             "plan_evidence": context_search.plan_album_evidence(plan, genres, 1975, False)}
+            for name, genres in [("unknown", []), ("broad", ["Rock"]),
+                                 ("exact", ["Classic Rock"]), ("unknown2", ["Classical"])]]
+    rows.sort(key=context_search.plan_album_rank, reverse=True)
+    assert [r["name"] for r in rows] == ["exact", "broad", "unknown", "unknown2"]

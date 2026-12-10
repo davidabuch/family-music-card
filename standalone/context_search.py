@@ -307,11 +307,28 @@ def interpret_plan(query: str) -> dict[str, Any]:
             "route": "related_albums" if artist else "library_genre_era"}
 
 
+# Broader taxonomy labels are supporting evidence only. They never satisfy
+# a narrower requested style or a mood/occasion constraint.
+GENRE_PARENT = {
+    "classic rock": "rock", "acoustic rock": "rock", "folk rock": "rock",
+    "soft rock": "rock", "hard rock": "rock", "progressive rock": "rock",
+    "indie rock": "rock", "alternative rock": "rock", "country rock": "rock",
+    "blues rock": "rock", "acoustic folk": "folk", "smooth jazz": "jazz",
+    "vocal jazz": "jazz", "cool jazz": "jazz", "latin jazz": "jazz",
+}
+
+
+def plan_album_rank(entry: dict[str, Any]) -> tuple[int, int]:
+    evidence = entry["plan_evidence"]
+    return len(evidence["matched"]), len(evidence.get("supporting", []))
+
+
 def plan_album_evidence(plan: dict[str, Any], genres: list[str],
                         year: Any, related: bool) -> dict[str, Any]:
     """Album evidence uses native metadata, never title/category mood inference."""
     matched = []
     missing = []
+    supporting = []
     for facet in plan["facets"]:
         value = facet["value"]
         if facet["kind"] == "genre":
@@ -321,6 +338,11 @@ def plan_album_evidence(plan: dict[str, Any], genres: list[str],
                 matched.append({"kind": "genre", "value": value,
                                 "origin": "genre_metadata", "match": "exact", "phrase": label})
                 continue
+            parent = GENRE_PARENT.get(facet["concept"])
+            broad = next((g for g in genres if parent and _words(g) == parent), None)
+            if broad:
+                supporting.append({"kind": "genre_family", "value": value,
+                                   "origin": "genre_metadata", "phrase": broad})
         missing.append({"kind": facet["kind"], "value": value})
     era = plan["era"]
     if era:
@@ -339,4 +361,4 @@ def plan_album_evidence(plan: dict[str, Any], genres: list[str],
                             "phrase": "Provider similar artist"})
         else:
             missing.append({"kind": "relation", "value": plan["artist"]})
-    return {"matched": matched, "missing": missing}
+    return {"matched": matched, "missing": missing, "supporting": supporting}

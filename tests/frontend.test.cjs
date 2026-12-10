@@ -1330,10 +1330,11 @@ test('compound streaming catalog requires selected source and verified query pro
       const source={id:"apple_music--fixture",supported:true};
       const item={uri:source.id+"://album/1",year:1965,catalog_queries:["jazz 1960s"]};
       return {query:p.q,profile:p.profile,provider:p.provider,
-        plan:{route:"library_genre_era",facets:[],era:{from:1960,to:1969},artist:""},
+        plan:{route:"library_genre_era",facets:[{kind:"genre",concept:"jazz"}],era:{from:1960,to:1969},artist:""},
         sources:[source],source:p.source?source:null,seeds:[],selected:null,artists:[],sections:[],
         items:p.source?[item]:[],genre:null,library_supported:false,
-        catalog:p.source?{sections:[{query:"jazz 1960s",status:"returned"},
+        catalog:p.source?{sections:[{query:"jazz albums 1960s",status:"empty_or_unconfirmed"},
+          {query:"jazz 1960s",status:"returned"},
           {query:"jazz",status:"empty_or_unconfirmed"}],unique_count:1,returned_count:1}:null,
         status:p.source?"returned":"choose_source"};
     };
@@ -1353,4 +1354,16 @@ test('compound streaming catalog requires selected source and verified query pro
   run(`api=async path=>{const data=await validCatalog(path);data.items[0].year=1970;return data};`);
   await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture"})');
   assert.equal(run('state.searchResults.status'),"request_failed");
+});
+
+
+
+test('broader genre support is visibly distinct from full evidence',()=>{
+  const {run}=standalone();
+  const text=run(`planEvidenceMarkup({plan_evidence:{
+    matched:[{value:"1970s",origin:"release_year",phrase:"1975"}],
+    supporting:[{kind:"genre_family",value:"classic rock",origin:"genre_metadata",phrase:"Rock"}],
+    missing:[{value:"classic rock"},{value:"dinner party"}]}})`);
+  assert.match(text,/Broader provider genre label: Rock/);
+  assert.match(text,/Unconfirmed: classic rock, dinner party/);
 });
