@@ -1014,11 +1014,70 @@ def search(query: str, provider: str = "all", limit: int = 40,
 
 def search_v2(query: str, provider: str = "all", limit: int = 40,
               profile: str = "all") -> dict[str, Any]:
-    """Opt-in ranking over the existing account-scoped search boundary."""
-    return enhanced_search(
-        query, lambda term: search(term, provider, limit, profile), limit,
-        (MAError, TimeoutError),
-    )
+    """Restore MA's library-suppressed catalog matches without widening account scope."""
+    if profile not in ("all", *FAVORITE_ACCOUNT_INSTANCES):
+        raise ValueError("Unknown search profile")
+    if provider not in ("all", "apple", "spotify"):
+        raise ValueError("Unknown search provider")
+    domains = {"apple": {"apple_music"}, "spotify": {"spotify"},
+               "all": {"apple_music", "spotify"}}[provider]
+    providers = ([instance for instance in FAVORITE_ACCOUNT_INSTANCES[profile]
+                  if instance.split("--")[0] in domains]
+                 if profile != "all" else sorted(domains))
+    kinds = ("artists", "albums", "tracks", "playlists", "radio")
+
+    def retrieve(term: str) -> dict[str, Any]:
+        if not providers:
+            return {kind: [] for kind in kinds}
+        # MA 2.10.15 suppresses mapped provider results even when the library
+        # is omitted from the search. Explicitly include those library items.
+        raw = client.command(
+            "music/search", search_query=term,
+            media_types=["artist", "album", "track", "playlist", "radio"],
+            limit=limit, providers=["library", *providers],
+        )
+        if not isinstance(raw, dict):
+            raise MAError("Unexpected search response")
+        result: dict[str, list[dict[str, Any]]] = {kind: [] for kind in kinds}
+        for kind in kinds:
+            for item in raw.get(kind, []):
+                if not isinstance(item, dict):
+                    continue
+                normalized = normalize_item(item)
+                if not str(item.get("uri", "")).startswith("library://"):
+                    result[kind].append(normalized)
+                    continue
+                if profile == "all" and provider == "all":
+                    result[kind].append(normalized)
+                    continue
+                # Merged library mappings cannot prove personal playlist or
+                # favorite ownership. Only restore catalog identities here.
+                if kind not in ("artists", "albums", "tracks"):
+                    continue
+                for mapping in item.get("provider_mappings") or []:
+                    if not isinstance(mapping, dict) or mapping.get("available") is not True:
+                        continue
+                    instance = mapping.get("provider_instance")
+                    domain = mapping.get("provider_domain")
+                    item_id = mapping.get("item_id")
+                    if not isinstance(instance, str) or not isinstance(item_id, str):
+                        continue
+                    if not (instance in providers or (profile == "all" and domain in domains)):
+                        continue
+                    scoped = dict(normalized)
+                    scoped["uri"] = f"{instance}://{kind[:-1]}/{item_id}"
+                    scoped["providers"] = [domain or instance.split("--")[0]]
+                    scoped["provider_instances"] = [instance]
+                    scoped.pop("favorite", None)
+                    result[kind].append(scoped)
+        return result
+
+    result = enhanced_search(query, retrieve, limit, (MAError, TimeoutError))
+    if profile != "all":
+        # MA selects one streaming account per domain before instance filtering.
+        # The returned catalog may be incomplete even when the HTTP call succeeds.
+        result["search_meta"]["account_catalog_may_be_incomplete"] = True
+    return result
 
 
 def resolve_sonos_artwork(players: list[dict[str, Any]]) -> None:

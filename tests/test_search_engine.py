@@ -68,7 +68,7 @@ def test_fallback_preserves_scope_and_is_bounded(monkeypatch):
     assert result["top_result"]["item"]["name"] == "The Eagles"
     assert [args["search_query"] for _, args in calls] == ["Eagles", "The Eagles"]
     assert all(name == "music/search" for name, _ in calls)
-    assert all(args["providers"] == ["apple_music--qpuX24cG"] for _, args in calls)
+    assert all(args["providers"] == ["library", "apple_music--qpuX24cG"] for _, args in calls)
 
 
 def test_fallback_failure_retains_original_results():
@@ -98,3 +98,43 @@ def test_compact_punctuation_and_fuzzy_rank():
     assert rank("ACDC", raw, 40)["top_result"]["item"]["uri"] == "a2"
     raw = {"artists": [media("a1", "Other"), media("a2", "Fleetwood Mac")]}
     assert rank("Fleetwood Mak", raw, 40)["artists"][0]["uri"] == "a2"
+
+def test_library_restores_suppressed_artist_without_crossing_account_scope(monkeypatch):
+    raw = {"artists": [{
+        "uri": "library://artist/147", "name": "Eagles", "favorite": True,
+        "provider_mappings": [
+            {"provider_instance": "spotify--Q5Eakxzw", "provider_domain": "spotify",
+             "item_id": "david-id", "available": True},
+            {"provider_instance": "spotify--ooVGVwHn", "provider_domain": "spotify",
+             "item_id": "other-id", "available": True},
+            {"provider_instance": "spotify--Q5Eakxzw", "provider_domain": "spotify",
+             "item_id": "unavailable-id", "available": False},
+        ],
+    }], "playlists": [{"uri": "library://playlist/7", "name": "Private playlist"}]}
+    calls = []
+
+    def command(name, **args):
+        calls.append(args)
+        return raw
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_v2("Eagles", provider="spotify", profile="david")
+    assert calls[0]["providers"] == ["library", "spotify--Q5Eakxzw"]
+    assert [i["uri"] for i in result["artists"]] == [
+        "spotify--Q5Eakxzw://artist/david-id"
+    ]
+    assert "favorite" not in result["artists"][0]
+    assert not result["playlists"]
+    assert result["search_meta"]["account_catalog_may_be_incomplete"]
+    everyone = server.search_v2("Eagles")
+    assert everyone["artists"][0]["uri"] == "library://artist/147"
+
+
+def test_unconfigured_profile_provider_does_not_search_other_accounts(monkeypatch):
+    def command(*args, **kwargs):
+        raise AssertionError("Unexpected provider request")
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_v2("Eagles", provider="spotify", profile="alexis")
+    assert not result["artists"]
+    assert result["top_result"] is None

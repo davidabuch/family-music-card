@@ -115,7 +115,7 @@ def enhanced_search(
     original = retrieve(query)
     result = rank(query, original, limit)
     alternate = variant(query) if result["top_result"] is None else None
-    status = "complete"
+    status = "results"
     if alternate and alternate.casefold() != query.casefold():
         try:
             extra = retrieve(alternate)

@@ -1030,7 +1030,10 @@ function showSearchResults() {
     add(titles[key] + " (" + items.length + ")", key, items);
   }
   const notice = data.search_meta?.status === "partial"
-    ? '<div class="empty">Some results may be missing. Try again in a moment.</div>' : "";
+    ? '<div class="empty">Some results may be missing. Try again in a moment.</div>'
+    : data.search_meta?.account_catalog_may_be_incomplete
+      ? '<div class="favorites-profile-note">Account catalog results may be limited. Everyone searches the shared catalog.</div>'
+      : "";
   body.innerHTML = notice + (sections.join("") ||
     '<div class="empty">No matching music found. Try another search or provider.</div>');
   body.querySelectorAll("[data-search-kind]").forEach((section, index) => {

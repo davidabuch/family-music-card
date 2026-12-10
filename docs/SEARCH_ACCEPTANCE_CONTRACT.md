@@ -19,3 +19,7 @@ remain compatible. Compare using explicit engine=2 and engine=legacy.
 20 failure/performance. Exact/normalization 100%; typos and combined top-3 >=95%;
 cached <150ms, first uncached target <1s; no regression. Separate deterministic
 fixtures from live catalog observations. Do not mark complete from CI alone.
+
+- Restore suppressed library matches without claiming personal favorite ownership or
+  substituting another account. Show an explicit account completeness limitation on
+  MA 2.10.15. Verify native instance URI resolution before deployment.

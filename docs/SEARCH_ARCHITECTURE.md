@@ -25,3 +25,13 @@ identity fusion using reliable recording/edition identifiers; preserve each prov
 mapping and explicit account selection. Distinguish known unavailable, unknown and
 temporary failures. Add profile-specific personalization only after exact relevance
 passes, then exploratory natural-language discovery. No automatic favorite deletion.
+
+## MA 2.10.15 compatibility
+MA's global search already runs providers concurrently and caches provider responses.
+It computes library matches even if library is not requested, then suppresses mapped
+provider duplicates. V2 explicitly includes library. Everyone/All keeps library URIs;
+scoped catalog matches retain eligible native instance/item identities. Do not infer
+personal playlist or favorite ownership from merged mappings. MA selects one instance
+per streaming domain before applying an explicit instance filter; personal catalog
+completeness is not guaranteed. No silent account substitution. Playback authority
+remains with MA; a catalog URI is not a guarantee of stream availability.

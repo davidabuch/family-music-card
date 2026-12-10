@@ -13,3 +13,14 @@ literal artist filter. Root cause of historical empty screen remains unconfirmed
 Candidate foundation: tests authored, NOT RUN at creation. CI, browser and HA
 candidate acceptance pending. No production changes. No physical playback stimulus.
 Full benchmark, provider fusion, typeahead and availability resolution remain pending.
+
+## Additional live evidence (2026-12-09)
+David/Apple/Eagles: one artist (Don Henley), 15 albums, 24 tracks, 6 playlists.
+David/Spotify/Eagles: zero results. Both Spotify instances were loaded in MA's
+providers API; Alexis Apple Music absent. MA 2.10.15 controller source confirms
+unique streaming-domain selection precedes explicit instance filtering and library
+duplicate suppression occurs even when library is omitted. Direct library search
+returned Eagles artist, two albums and two tracks; library+David Apple search
+restored the artist. These are demonstrated retrieval defects, independent of the
+historical PWA blank-screen report. First CI failed test discovery; repair
+1b1e4dda82d56b3b0543820ade40ca76d720fdf9 passed workflow 48473640259.
