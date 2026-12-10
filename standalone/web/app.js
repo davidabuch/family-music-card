@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.97";
+const APP_VERSION = "0.2.98";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -2112,14 +2112,16 @@ function showPlanResults(data,intent) {
   const sections=Array.isArray(data.sections)?data.sections:[];
   const items=Array.isArray(data.items)?data.items:[];
   const genre=data.genre;
+  const nativeCatalog=data.catalog;
+  const catalogRoute=plan?.route==="library_genre_era";
   const active=()=>state.searchResults===data&&state.view==="search"&&searchScopeKey()===key;
   const status=data.status;
   const notes={
     loading:"Preparing compound discovery…",
     unsupported:"This complete request cannot be interpreted safely. Try a supported genre with a release period and listening context, or albums by artists similar to one artist; or search the original text.",
-    choose_source:"Choose a source before searching for the artist. Spotify does not supply similar artists through Music Assistant.",
+    choose_source:catalogRoute?"Choose a music account to search its album catalog.":"Choose a source before searching for the artist. Spotify does not supply similar artists through Music Assistant.",
     choose_seed:"Select the intended artist. Native catalog search may omit some accounts or mapped results.",
-    choose_library:"This route uses the shared music library's genre associations. Choose Browse library to begin.",
+    choose_library:"Choose a music account for catalog discovery, or browse the shared library by genre.",
     choose_genre:"Choose a verified library genre. Broader genre names do not establish a narrower style.",
     scope_unsupported:"This discovery route is unavailable within your selected filters. Change profile or service yourself, or search the original text.",
     relation_unsupported:"This selected source does not expose native similar artists. No account was substituted.",
@@ -2150,7 +2152,7 @@ function showPlanResults(data,intent) {
     (notes[status]?'<p class="detail-notice">'+escapeHtml(notes[status])+'</p>':"")+
     (data.selected?'<p class="detail-notice">Selected artist: '+escapeHtml(data.selected.name)+'</p>'+
       '<button type="button" class="artist-source" id="planChangeSeed">Choose another artist</button>':"")+
-    (status==="choose_library"?'<button type="button" class="artist-source" id="planLibrary">Browse shared library</button>':"")+
+    (catalogRoute&&data.library_supported&&!data.request?.library&&status!=="loading"?'<button type="button" class="artist-source" id="planLibrary">Browse shared library</button>':"")+
     (genreButtons?'<div class="artist-sources" aria-label="Compound library genres">'+genreButtons+'</div>':"")+
     (stats?'<p class="detail-notice">'+escapeHtml(stats.matched+" matching albums among "+stats.scanned+" verified entries; "+
       stats.unknown_year+" unknown year, "+stats.outside_era+" outside era, "+stats.other_release+" other releases excluded.")+'</p>':"")+
@@ -2159,6 +2161,11 @@ function showPlanResults(data,intent) {
       escapeHtml(sections.map(s=>s.name+": "+s.count+" of "+s.scanned+" scanned ("+
         (sectionStatus[s.status]||s.status)+")"+(plan?.era?", "+s.unknown_year+" unknown year, "+s.outside_era+" outside era, "+s.other_release+" other releases":"")).join(" · "))+
       '</p><p>Up to three native related artists scanned; additional artists remain available below.</p></div>':"")+
+    (nativeCatalog?'<div class="relation-intent plan-catalog"><strong>Streaming album catalog</strong><p>'+
+      escapeHtml(nativeCatalog.sections.map(s=>s.query+": "+s.count+" of "+s.scanned+" scanned ("+
+        (sectionStatus[s.status]||s.status)+"), "+s.unknown_year+" unknown year, "+
+        s.outside_era+" outside era, "+s.other_release+" other releases").join(" · "))+
+      '</p><p>Search phrases retrieve candidates, not genre or mood evidence. This account catalog may be incomplete.</p></div>':"")+
     (items.length?searchSection("Ranked album candidates ("+items.length+")","albums",items,true,0,true):"")+
     (artists.length?searchSection("Native related artists (not genre or mood filtered)","artists",artists,true,0,true):"")+
     (status==="request_failed"?'<button type="button" class="artist-source" id="planRetry">Retry discovery</button>':"");
@@ -2207,6 +2214,7 @@ async function runPlanSearch(intent,options={},automatic=false) {
   const request={source:options.source||"",seed:options.seed||"",library:!!options.library,genre:options.genre||""};
   const loading={plan_mode:true,plan_scope_key:key,query:intent.query,status:"loading",request,
     plan:prior?.plan,sources:prior?.sources||[],source:prior?.sources?.find(s=>s.id===request.source)||null,
+    library_supported:prior?.library_supported||false,
     seeds:[],artists:[],items:[],sections:[]};
   const controller=new AbortController();
   const id=state.searchRequestId;
@@ -2221,14 +2229,17 @@ async function runPlanSearch(intent,options={},automatic=false) {
     const data=await retryCatalogAdmission(()=>api("/api/search-plan?"+params,{signal:controller.signal}),
       controller.signal,automatic);
     if(!current())return;
+    const catalogRoute=data?.plan?.route==="library_genre_era"&&!!request.source&&!request.library&&!request.seed;
     if(data?.query!==intent.query||data.profile!==state.searchProfile||data.provider!==state.provider||
       !data.plan||!Array.isArray(data.plan.facets)||!Array.isArray(data.sources)||
       !Array.isArray(data.seeds)||!Array.isArray(data.artists)||!Array.isArray(data.sections)||!Array.isArray(data.items)||
       (request.source?data.source?.id!==request.source:!!data.source)||
       (request.seed&&data.selected?.uri!==request.seed)||
       (!request.seed&&(data.selected||data.artists.length||data.sections.length))||
-      (!request.library&&!request.seed&&data.items.length)||
+      (!request.library&&!request.seed&&!catalogRoute&&data.items.length)||
       (request.library&&data.source)||
+      (!catalogRoute&&!!data.catalog)||
+      (catalogRoute&&(!data.plan.era||data.seeds.length||data.genre||!data.catalog))||
       (request.genre&&data.status!=="request_failed"&&data.genre?.selected?.id!==request.genre)||
       data.seeds.length>20||data.artists.length>25||data.sections.length>3||data.items.length>(request.library?200:60))
       throw new Error("Compound search response unavailable");
@@ -2240,11 +2251,23 @@ async function runPlanSearch(intent,options={},automatic=false) {
     const nativeArtists=new Set(data.artists.map(a=>a.uri));
     const successfulSections=new Set(data.sections.filter(s=>["returned","limited"].includes(s.status)).map(s=>s.uri));
     if(data.sections.some(s=>!nativeArtists.has(s.uri))||
-      (!request.library&&data.items.some(item=>!Array.isArray(item.related_artists)||!item.related_artists.length||
+      (!request.library&&!catalogRoute&&data.items.some(item=>!Array.isArray(item.related_artists)||!item.related_artists.length||
         item.related_artists.some(a=>!successfulSections.has(a.uri))))||
       (data.plan.era&&data.items.some(item=>!Number.isInteger(item.year)||
         item.year<data.plan.era.from||item.year>data.plan.era.to)))
       throw new Error("Compound search evidence unavailable");
+    if(catalogRoute){
+      const sections=data.catalog.sections;
+      if(!Array.isArray(sections)||sections.length!==2||
+        new Set(sections.map(s=>s.query)).size!==sections.length||
+        sections.some(s=>typeof s.query!=="string"||!s.query||
+          !["returned","limited","empty_or_unconfirmed","request_failed","skipped_budget"].includes(s.status))||
+        data.catalog.returned_count!==data.items.length||data.catalog.unique_count!==data.items.length||
+        data.items.length>40||data.items.some(item=>!Array.isArray(item.catalog_queries)||
+          !item.catalog_queries.length||item.catalog_queries.some(q=>!sections.some(s=>s.query===q&&
+            ["returned","limited"].includes(s.status)))))
+        throw new Error("Compound catalog evidence unavailable");
+    }
     show({...data,plan_mode:true,plan_scope_key:key,request});
   }catch(error){
     if(current())show({...loading,status:"request_failed"});

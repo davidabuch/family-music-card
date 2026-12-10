@@ -1,3 +1,9 @@
+## 0.2.98 — Scoped streaming album discovery
+
+- Offer explicit streaming-account selection as an alternative to shared-library genre/era discovery.
+- Retrieve bounded native album candidates using genre plus release period and genre-only search phrases; verify exact native mapping, album type and reported release year before ranking.
+- Preserve exact URI, search provenance, supported genre metadata and unconfirmed mood/occasion. Disclose incomplete provider results; no library/account fallback, speculative evidence or playback on browse.
+
 ## 0.2.97 — Flexible compound discovery clauses
 
 - Recognize a single explicit release period before or after supported context and artist relation clauses.

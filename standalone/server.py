@@ -78,7 +78,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.97"
+APP_VERSION = "0.2.98"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1979,6 +1979,78 @@ def _plan_related_albums(result: dict[str, Any], source: str, seed: str,
                             "returned" if ranked else "empty_or_unconfirmed")
 
 
+def _plan_catalog_albums(result: dict[str, Any], source: str, deadline: float) -> None:
+    """Retrieve bounded native albums for a genre/era plan, with metadata evidence."""
+    plan = result["plan"]
+    genre = next(f["concept"] for f in plan["facets"] if f["kind"] == "genre")
+    era = plan["era"]
+    period = str(era["from"]) + ("s" if era["to"] != era["from"] else "")
+    # Search vocabulary selects candidates, never establishes genre or year evidence.
+    # Use only the selected instance, with no library or cross-account fallback.
+    terms = [f"{genre} {period}", genre]
+    catalog: dict[str, Any] = {
+        "sections": [], "unique_count": 0, "returned_count": 0,
+        "account_catalog_may_be_incomplete": True,
+    }
+    result["catalog"] = catalog
+    by_uri: dict[str, dict[str, Any]] = {}
+    completed = 0
+    for term in terms:
+        section = {"query": term, "status": "skipped_budget", "scanned": 0, "count": 0,
+                   "unknown_year": 0, "outside_era": 0, "other_release": 0}
+        catalog["sections"].append(section)
+        if time.monotonic() >= deadline:
+            result["limited"] = True
+            continue
+        try:
+            raw = client.command("music/search", search_query=term, media_types=["album"],
+                                 providers=[source], limit=20)
+            if not isinstance(raw, dict) or not isinstance(raw.get("albums"), list):
+                raise MAError("Unexpected album catalog response")
+            rows = raw["albums"]
+            omitted = len(rows) >= 20
+            candidates = []
+            seen: set[str] = set()
+            for row in rows[:20]:
+                entry = _plan_native_item(row, source, "album")
+                if not entry:
+                    omitted = True
+                    continue
+                if entry["uri"] in seen:
+                    continue
+                seen.add(entry["uri"])
+                entry["native_genres"] = _plan_genre_labels(row)
+                candidates.append(entry)
+            section["scanned"] = len(candidates)
+            filtered = {"albums": candidates}
+            _filter_era_albums(filtered, (era["from"], era["to"]))
+            for key in ("unknown_year", "outside_era", "other_release"):
+                section[key] = filtered["era"][key]
+            for entry in filtered["albums"]:
+                entry["plan_evidence"] = plan_album_evidence(
+                    plan, entry["native_genres"], entry.get("year"), related=False,
+                )
+                existing = by_uri.setdefault(entry["uri"], {**entry, "catalog_queries": []})
+                existing["catalog_queries"].append(term)
+            section["count"] = len(filtered["albums"])
+            section["status"] = ("limited" if omitted else
+                                 "returned" if section["count"] else "empty_or_unconfirmed")
+            result["limited"] = result["limited"] or omitted
+            completed += 1
+        except (MAError, TimeoutError, ValueError, OSError):
+            section["status"] = "request_failed"
+            result["limited"] = True
+    ranked = sorted(by_uri.values(), key=lambda x: len(x["plan_evidence"]["matched"]),
+                    reverse=True)
+    result["items"] = ranked
+    result["unique_count"] = catalog["unique_count"] = catalog["returned_count"] = len(ranked)
+    if not completed and all(s["status"] == "request_failed" for s in catalog["sections"]):
+        result["status"] = "request_failed"
+    else:
+        result["status"] = ("limited" if result["limited"] else
+                            "returned" if ranked else "empty_or_unconfirmed")
+
+
 def search_plan(query: str, profile: str = "all", provider: str = "all",
                 source: str = "", seed: str = "", library: bool = False,
                 genre_id: str = "") -> dict[str, Any]:
@@ -2002,16 +2074,28 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
         "query": query, "plan": plan, "profile": profile, "provider": provider,
         "status": "unsupported", "source": None, "sources": [], "seeds": [],
         "selected": None, "artists": [], "sections": [], "items": [],
-        "limited": False, "unique_count": 0, "genre": None,
+        "limited": False, "unique_count": 0, "genre": None, "catalog": None,
         "library_supported": profile == provider == "all",
     }
     if plan["state"] != "structured":
         return result
     if plan["route"] == "library_genre_era":
-        if source or seed or (genre_id and not library):
-            raise ValueError("Shared library discovery does not accept an account or artist seed")
-        result["status"] = "choose_library" if result["library_supported"] else "scope_unsupported"
-        if not library or not result["library_supported"]:
+        if seed or (library and source) or (genre_id and not library):
+            raise ValueError("Choose either a native album catalog or the shared library")
+        result["sources"] = [{**s, "supported": True} for s in sources]
+        if source:
+            choice = next((s for s in result["sources"] if s["id"] == source), None)
+            if choice is None:
+                raise ValueError("Compound discovery source outside selected account or service")
+            result["source"] = choice
+            _plan_catalog_albums(result, source, time.monotonic() + 10)
+            return result
+        if not library:
+            result["status"] = ("choose_library" if result["library_supported"] else
+                                "choose_source" if sources else "scope_unsupported")
+            return result
+        if not result["library_supported"]:
+            result["status"] = "scope_unsupported"
             return result
         facet = next(f for f in plan["facets"] if f["kind"] == "genre")
         era = plan["era"]

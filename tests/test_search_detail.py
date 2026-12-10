@@ -1015,12 +1015,11 @@ def test_compound_plan_no_reads_before_explicit_scope_and_unsupported_paths(monk
                   "jazz from the 1960s for a quiet evening"):
         planned = server.search_plan(query)
         assert planned["status"] == "choose_library" and planned["query"] == query
-        assert server.search_plan(query, "david")["status"] == "scope_unsupported"
+        assert server.search_plan(query, "david")["status"] == "choose_source"
+        assert server.search_plan(query, "david", library=True)["status"] == "scope_unsupported"
     related = server.search_plan("albums by artists similar to the Eagles from the 1970s")
     assert related["status"] == "choose_source" and not related["plan"]["facets"]
-    assert server.search_plan("mellow rock from 1970s", "david")["status"] == (
-        "scope_unsupported"
-    )
+    assert server.search_plan("mellow rock from 1970s", "david")["status"] == "choose_source"
 
 
 def test_compound_seed_preserves_available_exact_artist_mappings(monkeypatch):
@@ -1117,7 +1116,7 @@ def test_compound_library_genre_era_requires_selection_and_labels_taxonomy(monke
     assert evidence["matched"][0]["origin"] == "library_taxonomy"
     assert evidence["missing"] == [{"kind": "mood", "value": "mellow"}]
     with pytest.raises(ValueError):
-        server.search_plan(query, source=APPLE)
+        server.search_plan(query, source=APPLE, library=True)
 
 
 def test_compound_related_budget_stops_new_album_reads(monkeypatch):
@@ -1132,3 +1131,94 @@ def test_compound_related_budget_stops_new_album_reads(monkeypatch):
                                 "david", "apple", 0)
     assert result["status"] == "limited" and not result["items"]
     assert result["sections"][0]["status"] == "skipped_budget"
+
+
+CATALOG_PLAN_QUERY = "classic rock from the 1970s for a dinner party"
+
+
+def test_compound_catalog_requires_explicit_exact_account(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No implicit provider dispatch"))
+    shared = server.search_plan(CATALOG_PLAN_QUERY)
+    assert shared["status"] == "choose_library" and shared["library_supported"]
+    assert shared["sources"] and all(s["supported"] for s in shared["sources"])
+    scoped = server.search_plan(CATALOG_PLAN_QUERY, "david", "apple")
+    assert scoped["status"] == "choose_source" and not scoped["library_supported"]
+    assert [s["id"] for s in scoped["sources"]] == [APPLE]
+    assert not scoped["items"] and scoped["catalog"] is None
+    with pytest.raises(ValueError):
+        server.search_plan(CATALOG_PLAN_QUERY, "david", "apple", source=ALEXIS)
+    with pytest.raises(ValueError):
+        server.search_plan(CATALOG_PLAN_QUERY, "all", "spotify", source=APPLE)
+    with pytest.raises(ValueError):
+        server.search_plan(CATALOG_PLAN_QUERY, source=APPLE, seed=f"{APPLE}://artist/1")
+    with pytest.raises(ValueError):
+        server.search_plan(CATALOG_PLAN_QUERY, source=APPLE, library=True)
+    with pytest.raises(ValueError):
+        server.search_plan(CATALOG_PLAN_QUERY, source=APPLE, genre_id="7")
+
+
+def test_compound_native_catalog_filters_year_scope_rank_and_provenance(monkeypatch):
+    calls = []
+    broad = item("album", "1", name="Broad", year=1974, album_type="album",
+                 metadata={"genres": ["Rock"]})
+    exact = item("album", "2", name="Exact", year=1975, album_type="album",
+                 metadata={"genres": ["Classic Rock"]})
+
+    def command(name, **args):
+        calls.append((name, args))
+        assert name == "music/search" and args["providers"] == [APPLE]
+        assert args["media_types"] == ["album"] and args["limit"] == 20
+        if args["search_query"] == "classic rock 1970s":
+            return {"albums": [
+                broad, item("album", "3", year=1980, album_type="album"),
+                item("album", "4", album_type="album"),
+                item("album", "5", ALEXIS, year=1975, album_type="album"),
+                item("album", "6", year=1975, album_type="single"),
+                item("album", "7", year=1975, album_type="album", uri="library://album/7"),
+            ]}
+        assert args["search_query"] == "classic rock"
+        return {"albums": [exact, broad, broad]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_plan(CATALOG_PLAN_QUERY, "david", "apple", source=APPLE)
+    assert len(calls) == 2
+    assert data["status"] == "limited" and data["unique_count"] == 2
+    assert [a["name"] for a in data["items"]] == ["Exact", "Broad"]
+    assert [m["kind"] for m in data["items"][0]["plan_evidence"]["matched"]] == [
+        "genre", "era",
+    ]
+    assert data["items"][0]["plan_evidence"]["missing"] == [
+        {"kind": "occasion", "value": "a dinner party"},
+    ]
+    assert data["items"][1]["plan_evidence"]["missing"] == [
+        {"kind": "genre", "value": "classic rock"},
+        {"kind": "occasion", "value": "a dinner party"},
+    ]
+    assert data["items"][1]["catalog_queries"] == ["classic rock 1970s", "classic rock"]
+    assert data["catalog"]["sections"][0]["outside_era"] == 1
+    assert data["catalog"]["sections"][0]["unknown_year"] == 1
+    assert data["catalog"]["sections"][0]["other_release"] == 1
+    assert not data["artists"] and not data["sections"]
+
+
+def test_compound_native_catalog_preserves_partial_result_and_budget(monkeypatch):
+    def command(name, **args):
+        if args["search_query"].endswith("1970s"):
+            return {"albums": [item("album", "1", SPOTIFY, year=1975, album_type="album")]}
+        raise server.MAError("temporary failure")
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_plan(CATALOG_PLAN_QUERY, "kaelah", "spotify", source=SPOTIFY)
+    assert data["status"] == "limited" and data["unique_count"] == 1
+    assert data["items"][0]["uri"] == f"{SPOTIFY}://album/1"
+    assert [s["status"] for s in data["catalog"]["sections"]] == [
+        "returned", "request_failed",
+    ]
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: pytest.fail("Expired budget"))
+    result = {"plan": server.interpret_plan(CATALOG_PLAN_QUERY), "limited": False}
+    server._plan_catalog_albums(result, APPLE, 0)
+    assert result["status"] == "limited" and not result["items"]
+    assert [s["status"] for s in result["catalog"]["sections"]] == [
+        "skipped_budget", "skipped_budget",
+    ]

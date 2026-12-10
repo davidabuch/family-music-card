@@ -1316,3 +1316,41 @@ test('compound planner refuses foreign album provenance and mismatched years',as
   run('state.literalSearchQuery=$("#searchInput").value');
   assert.equal(run('activePlanIntent()'),null);
 });
+
+
+test('compound streaming catalog requires selected source and verified query provenance',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";state.searchProfile="david";
+    $("#searchInput").value="jazz from the 1960s for a quiet evening";
+    showPlanResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    state.requests=[];
+    api=async path=>{
+      const p=JSON.parse(path.split("?")[1]);state.requests.push(p);
+      const source={id:"apple_music--fixture",supported:true};
+      const item={uri:source.id+"://album/1",year:1965,catalog_queries:["jazz 1960s"]};
+      return {query:p.q,profile:p.profile,provider:p.provider,
+        plan:{route:"library_genre_era",facets:[],era:{from:1960,to:1969},artist:""},
+        sources:[source],source:p.source?source:null,seeds:[],selected:null,artists:[],sections:[],
+        items:p.source?[item]:[],genre:null,library_supported:false,
+        catalog:p.source?{sections:[{query:"jazz 1960s",status:"returned"},
+          {query:"jazz",status:"empty_or_unconfirmed"}],unique_count:1,returned_count:1}:null,
+        status:p.source?"returned":"choose_source"};
+    };
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.requests[0].source'),"");
+  assert.equal(run('state.searchResults.status'),"choose_source");
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture"})');
+  assert.equal(run('state.searchResults.status'),"returned");
+  run(`const validCatalog=api;
+    api=async path=>{const data=await validCatalog(path);data.items[0].catalog_queries=["foreign"];return data};`);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture"})');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  run(`api=async path=>{const data=await validCatalog(path);data.items[0].uri="apple_music--foreign://album/1";return data};`);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture"})');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  run(`api=async path=>{const data=await validCatalog(path);data.items[0].year=1970;return data};`);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture"})');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+});
