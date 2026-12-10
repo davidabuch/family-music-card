@@ -65,6 +65,63 @@ def _unique(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def _recording_key(item: dict[str, Any], kind: str) -> tuple[Any, ...] | None:
+    """Identity requires a single authoritative ID and compatible edition metadata."""
+    id_type = "isrc" if kind == "tracks" else "barcode"
+    ids = {pair[1].upper() for pair in item.get("external_ids", [])
+           if isinstance(pair, (list, tuple)) and len(pair) == 2
+           and pair[0] == id_type and isinstance(pair[1], str) and pair[1]}
+    title = _credit_name(item.get("name"))
+    artists = tuple(sorted({_credit_name(a.get("name")) for a in item.get("artists", [])
+                            if isinstance(a, dict) and a.get("name")}))
+    if len(ids) != 1 or not title or not artists or "version" not in item:
+        return None
+    identity = next(iter(ids))
+    if kind == "tracks":
+        duration = item.get("duration")
+        if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", identity):
+            return None
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+            return None
+        if duration <= 0:
+            return None
+    elif not re.fullmatch(r"[0-9]{8,14}", identity):
+        return None
+    # Keep unknown explicitness separate from known clean/explicit recordings.
+    return identity, title, artists, _credit_name(item["version"]), item.get("explicit")
+
+
+def _consolidate(items: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    """Keep all exact playback URIs; never deduplicate solely by title or duration."""
+    if kind not in ("tracks", "albums"):
+        return items
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    output: list[dict[str, Any]] = []
+    for item in items:
+        key = _recording_key(item, kind)
+        if key is None:
+            output.append(item)
+            continue
+        candidates = groups.setdefault(key, [])
+        match = None
+        for candidate in candidates:
+            sources = candidate.get("search_sources", [candidate])
+            if kind == "albums" or all(
+                abs(source["duration"] - item["duration"]) <= 2 for source in sources
+            ):
+                match = candidate
+                break
+        if match is None:
+            copy = dict(item)
+            output.append(copy)
+            candidates.append(copy)
+        else:
+            if "search_sources" not in match:
+                match["search_sources"] = [dict(match)]
+            match["search_sources"].append(dict(item))
+    return output
+
+
 def _credit_name(value: Any) -> str:
     """Keep articles here: two artists with similar names need distinct evidence."""
     return unicodedata.normalize("NFKC", str(value or "")).casefold().strip()
@@ -126,9 +183,8 @@ def rank(query: str, results: dict[str, Any], limit: int) -> dict[str, Any]:
         if kind == "artists":
             ordered[kind] = candidates[:limit]
             continue
-        ordered[kind] = sorted(
-            items, key=lambda item: -item_score(key, item, artist_intent)
-        )[:limit]
+        ranked = sorted(items, key=lambda item: -item_score(key, item, artist_intent))
+        ordered[kind] = _consolidate(ranked, kind)[:limit]
     top = None
     if artist_intent:
         top = {"kind": "artists", "item": artist}
