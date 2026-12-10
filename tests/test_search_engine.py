@@ -329,3 +329,52 @@ def test_cached_gateway_uses_exact_profile_scope(monkeypatch):
         response = server.cached_search_v2("Eagles", "spotify", profile=profile)
         assert response["artists"][0]["name"] == profile
     assert len(calls) == 2
+
+
+def test_concurrent_identical_searches_share_one_load():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import monotonic, sleep
+
+    cache = server.SearchCache()
+    entered, release = Event(), Event()
+    calls = []
+
+    def load():
+        calls.append(1)
+        entered.set()
+        assert release.wait(5)
+        return {"artists": [media("artist/1", "Eagles")], "search_meta": {"status": "results"}}
+
+    key = ("Eagles", "all", "all", 40)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(cache.get_or_load, key, load)
+        assert entered.wait(5)
+        second = pool.submit(cache.get_or_load, key, load)
+        deadline = monotonic() + 2
+        while not second.running() and monotonic() < deadline:
+            sleep(0.001)
+        release.set()
+        results = [first.result(timeout=5), second.result(timeout=5)]
+    assert len(calls) == 1
+    assert results[0]["search_meta"]["cache"] == "miss"
+    assert results[1]["search_meta"]["cache"] in ("coalesced", "hit")
+    assert results[0]["artists"] == results[1]["artists"]
+
+
+def test_failed_search_releases_pending_key():
+    import pytest
+
+    cache = server.SearchCache()
+    key = ("Eagles", "all", "all", 40)
+
+    def fail():
+        raise RuntimeError("upstream unavailable")
+
+    with pytest.raises(RuntimeError):
+        cache.get_or_load(key, fail)
+    assert not cache._pending
+    result = cache.get_or_load(key, lambda: {
+        "artists": [media("artist/1", "Eagles")], "search_meta": {"status": "results"}
+    })
+    assert result["search_meta"]["cache"] == "miss"
