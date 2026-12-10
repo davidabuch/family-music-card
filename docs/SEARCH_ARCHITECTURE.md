@@ -43,3 +43,8 @@ are consolidated. Albums require a single shared barcode and compatible metadata
 Missing or conflicting identifiers/edition fields remain separate. Each original
 URI remains selectable; no new playback authority or automatic retry. Grouping
 occurs before result limits. Search version labels distinguish editions.
+
+MA Apple Music omits contentRating for some recordings. For otherwise matching
+identities, unknown rating may group with non-explicit only when no known explicit
+copy exists in the candidate set. The source rating is never inferred or rewritten.
+Known explicit, non-explicit and unknown remain separate in a conflicting set.

@@ -255,3 +255,22 @@ def test_gateway_preserves_identity_and_provider_sources(monkeypatch):
     assert [i["uri"] for i in result["tracks"][0]["search_sources"]] == [
         apple["uri"], spotify["uri"]
     ]
+
+
+def test_apple_unknown_rating_groups_with_matching_spotify_nonexplicit():
+    apple = recording("apple_music://track/1", explicit=None)
+    spotify = recording("spotify://track/2", explicit=False)
+    result = rank("Hotel California", {"tracks": [apple, spotify]}, 40)
+    assert len(result["tracks"]) == 1
+    sources = result["tracks"][0]["search_sources"]
+    assert [i["explicit"] for i in sources] == [None, False]
+
+
+def test_unknown_rating_never_bridges_conflicting_known_ratings():
+    apple = recording("apple_music://track/1", explicit=None)
+    clean = recording("spotify://track/2", explicit=False)
+    explicit = recording("spotify://track/3", explicit=True)
+    for items in ([apple, clean, explicit], [explicit, apple, clean]):
+        result = rank("Hotel California", {"tracks": items}, 40)
+        assert len(result["tracks"]) == 3
+        assert all("search_sources" not in item for item in result["tracks"])

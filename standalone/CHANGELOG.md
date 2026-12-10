@@ -3,7 +3,9 @@
 - Consolidate recordings only when authoritative ISRC and compatible version, artist,
   duration and explicitness agree. Album editions require a matching barcode.
 - Preserve every original source URI and allow explicit selection; show version labels.
-- Unknown or conflicting metadata remains separate. No automatic playback retries.
+- Missing identity or conflicting edition metadata remains separate. Missing content
+  rating may group with matching non-explicit copies absent known explicit conflicts.
+- No automatic playback retries.
 
 ## 0.2.73 — Search foundation artist identity correction
 

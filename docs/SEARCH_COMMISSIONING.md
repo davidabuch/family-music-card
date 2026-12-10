@@ -62,3 +62,8 @@ Live Hotel California metadata: Apple studio ISRC USEE11300195 and Spotify
 ISRC USWWW0202466, both 432s, matching version. Spotify repeats remaster on
 multiple compilations. Albums lack Spotify barcodes in observed sample, so
 unknown editions remain separate. Never collapse by title alone.
+
+Pre-release metadata probe: matching MTV 1994 ISRC USWWW0202466, 432s, same
+version; Apple explicit=null, Spotify explicit=false. MA 2.10.15 Apple parser
+sets explicit only when contentRating is present. Added conservative unknown-rating
+compatibility and regression tests; no source metadata rewritten.
