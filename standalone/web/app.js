@@ -1036,8 +1036,9 @@ function searchSourceLabel(item) {
 
 function searchItemMarkup(item, row = false) {
   const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
-  const version = item.version ? '<div class="search-edition">' +
-    escapeHtml(item.version) + '</div>' : "";
+  const edition = [item.version,item.year].filter(Boolean).join(" · ");
+  const version = edition ? '<div class="search-edition">' +
+    escapeHtml(edition) + '</div>' : "";
   const status = searchAvailabilityLabel(item);
   const availability = status ? '<div class="search-edition">' +
     escapeHtml(status) + '</div>' : "";
@@ -1411,7 +1412,8 @@ async function openSearchDetail(item, kind, options = {}) {
     const params = new URLSearchParams({uri:item.uri,profile:context.profile,
       provider:context.provider,source:detailSourceHint(item)});
     if (context.catalog) params.set("catalog",context.catalog);
-    const data = await api("/api/search-detail?" + params, {signal:controller.signal});
+    const data = await retryCatalogAdmission(
+      () => api("/api/search-detail?" + params, {signal:controller.signal}), controller.signal, true);
     if (state.searchDetail !== context || controller.signal.aborted ||
         state.view !== "search" || searchScopeKey() !== context.key) return;
     if (!data?.selected?.uri) throw new Error("Music details unavailable");

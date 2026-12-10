@@ -61,8 +61,16 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/state")json={players:[{player_id:"fixture",name:"Test speaker",state:"idle",available:true}],queues:[]};
           if(url.pathname==="/api/play"){playRequests.push(route.request().postDataJSON());json={accepted:true};}
           if(url.pathname==="/api/search-detail"){
-            const selected=tracks.find(t=>t.uri===url.searchParams.get("uri")) || fullAlbums.find(a=>a.uri===url.searchParams.get("uri"));
-            json={selected,album:selected.media_type==="album"?selected:album,tracks,notice:"",truncated:false};
+            if (url.searchParams.get("uri")===artist.uri) {
+              const choices=[{uri:artist.uri,label:"Saved library"},{uri:"apple_music--fixture://artist/1",label:"Apple Music · David"}];
+              const catalog=choices.find(c=>c.uri===url.searchParams.get("catalog"))||choices[1];
+              json={selected:artist,catalog,catalog_choices:choices,tracks_label:"Top songs",
+                albums:fullAlbums.map(a=>({...a,album_type:"album",year:1976})),
+                top_tracks:tracks,section_states:{albums:"returned",top_tracks:"returned"}};
+            } else {
+              const selected=tracks.find(t=>t.uri===url.searchParams.get("uri")) || fullAlbums.find(a=>a.uri===url.searchParams.get("uri"));
+              json={selected,album:selected.media_type==="album"?selected:album,tracks,notice:"",truncated:false};
+            }
           }
           if(url.pathname==="/api/search")json={
             artists:[artist],albums:[album],tracks,playlists:[],radio:[],
@@ -108,6 +116,21 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));
         },height);
+        await page.locator('#searchBody [data-search-kind="artists"] .playable').first().click();
+        await page.locator("#searchDetail .artist-source.active").waitFor();
+        assert.equal(await page.locator("#searchDetailTitle").textContent(),"Artist");
+        assert.equal(await page.locator('#searchDetail [data-search-kind="albums"] .playable').count(),40);
+        assert.equal(await page.locator('#searchDetail [data-search-kind="tracks"] .playable').count(),8);
+        await page.locator("#searchDetail .artist-source").filter({hasText:"Saved library"}).click();
+        await page.locator("#searchDetail .artist-source.active").filter({hasText:"Saved library"}).waitFor();
+        await page.locator('#searchDetail [data-search-kind="albums"] .playable').first().click();
+        await page.locator("#searchDetail .detail-track").first().waitFor();
+        assert.equal(playRequests.length,0,"artist and nested album browsing must not play");
+        await page.locator("#closeSearchDetail").click();
+        assert.equal(await page.locator("#searchDetailTitle").textContent(),"Artist");
+        assert.equal(await page.locator("#searchDetail .artist-source.active").textContent(),"Saved library");
+        await page.locator("#closeSearchDetail").click();
+        assert.equal(await page.locator("#searchInput").inputValue(),"Eag");
         await page.locator('[data-search-all="albums"]').click();
         assert.equal(await page.locator('[data-search-kind="albums"] .playable').count(),40);
         await page.locator('[data-search-kind="albums"] .playable').first().click();
