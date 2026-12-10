@@ -301,3 +301,9 @@ PR #143 corrected head 8896a6309d9f4b180960ceca03087d076ab0178e CI 48618454766 g
 
 ## 0.2.93 candidate
 Baseline live category names gathered on 0.2.92: Jazz contains Easy Jazz, Smooth Jazz Chill, Jazzy Christmas Dinner and unrelated titles; Party includes Dance Party and Party Hits; Sleep includes Deep Sleep and Sweet Lullabies. Existing literal word overlap misses alias evidence. Candidate complete-phrase facets, bounded lexical aliases, coverage ranking and explanation without changing provider reads or identities. CI and live relevance pending; no musical suitability or physical commissioning claim.
+
+## 0.2.93 release
+PR #144 corrected head 49ca13560265b151466a303d5564f9b975f5f3d2 CI 48621407767 green (366 Python tests,16 subtests, Ruff/Node/WebKit); exact main b654c3b5da6cbe2fd1d858d1748aa6d83ce6b6d3 CI 48621687545 green; ten app/test blobs matched. Supervisor/runtime/index/JS/worker 0.2.93,19 players. Initial test loader import corrected. Live David Spotify Jazz 45: 4 two-facet,41 one-facet,0 three-facet; Chill 48:5 two-facet,43 one-facet,0 three-facet. Party 44 one-facet, upbeat unconfirmed; Sleep 38 bedtime name evidence. Apple David 14 stations, zero dinner-jazz facets. Negative request unsupported; year+context name_only. PR #144 comment 7597044235. No playback/credential changes, paused room preserved, actual iPhone NOT RUN.
+
+## 0.2.94 candidate
+Combined same-account native category retrieval and exact-URI deduplication; per-category provenance and bounded request/return limits. Baseline live Jazz and Chill lists show complementary candidates and overlapping identities; no all-facet matches in either single list. Candidate must verify actual union and evidence independently after CI and safe deployment. Apple and manual category regressions; no physical playback or account modifications.

@@ -28,11 +28,11 @@ from typing import Any
 from xml.etree import ElementTree
 
 try:
-    from standalone.context_search import interpret_context, rank_context
+    from standalone.context_search import interpret_context, rank_context, select_context_categories
     from standalone.search_engine import SearchCache, enhanced_search, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
-    from context_search import interpret_context, rank_context
+    from context_search import interpret_context, rank_context, select_context_categories
     from search_engine import SearchCache, enhanced_search, rank
     from temporary_groups import Observation, TemporaryGroups
 
@@ -66,7 +66,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.93"
+APP_VERSION = "0.2.94"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1198,9 +1198,90 @@ def _curated_name_matches(name: str, query: str) -> list[str]:
     return sorted(terms & words)
 
 
+def _curated_playlist_entries(rows: list, source: str, spotify: bool,
+                              query: str) -> tuple[list[dict[str, Any]], bool]:
+    entries = []
+    seen: set[str] = set()
+    limited = False
+    for raw in rows:
+        if not isinstance(raw, dict) or raw.get("name") == "..":
+            continue
+        entry = _detail_item(raw, source, "playlist")
+        if (not entry or not entry.get("name") or not _visible_playlist(entry)
+                or entry["search_availability"] == "reported_unavailable"):
+            limited = True
+            continue
+        if not spotify and not entry["uri"].split("/playlist/", 1)[-1].startswith("ra."):
+            limited = True
+            continue
+        if entry["uri"] in seen:
+            continue
+        seen.add(entry["uri"])
+        if len(entries) >= 50:
+            limited = True
+            break
+        entry["matched_terms"] = _curated_name_matches(str(entry["name"]), query)
+        entries.append(entry)
+    return entries, limited
+
+
+def _combine_curated_categories(result: dict[str, Any], source: str, root: str,
+                                query: str, deadline: float) -> None:
+    """Read at most three complementary categories within one verified account."""
+    selected = select_context_categories(result["categories"])
+    if not selected:
+        result["status"] = ("choose_category" if result["categories"]
+                            else "empty_or_unconfirmed")
+        return
+    combined: dict[str, Any] = {"sections": [], "unique_count": 0, "returned_count": 0}
+    result["combined"] = combined
+    by_uri: dict[str, dict[str, Any]] = {}
+    completed = 0
+    for category in selected:
+        identity = {"id": category["id"], "name": category["name"]}
+        section = {**identity, "status": "skipped_budget", "count": 0}
+        combined["sections"].append(section)
+        # In-flight native commands retain the existing transport timeout.
+        # Do not begin additional work after the combined admission budget.
+        if time.monotonic() >= deadline:
+            result["limited"] = True
+            continue
+        try:
+            rows = client.command("music/browse", path=f"{root}/{category['id']}")
+            if not isinstance(rows, list):
+                raise MAError("Unexpected category playlist listing")
+            entries, limited = _curated_playlist_entries(rows, source, True, query)
+        except (MAError, TimeoutError, ValueError, OSError):
+            section["status"] = "request_failed"
+            result["limited"] = True
+            continue
+        completed += 1
+        section["status"] = "limited" if limited else (
+            "returned" if entries else "empty_or_unconfirmed"
+        )
+        section["count"] = len(entries)
+        result["limited"] = result["limited"] or limited
+        for entry in entries:
+            # Keep the first verified title and metadata. Other categories
+            # contribute only directly observed membership of the exact URI.
+            existing = by_uri.setdefault(entry["uri"], {**entry, "curated_categories": []})
+            existing["curated_categories"].append(identity)
+    entries = list(by_uri.values())
+    rank_context(entries, result["semantic"])
+    combined["unique_count"] = len(entries)
+    result["items"] = entries[:100]
+    combined["returned_count"] = len(result["items"])
+    result["limited"] = result["limited"] or len(entries) > 100
+    if not completed and all(s["status"] == "request_failed" for s in combined["sections"]):
+        result["status"] = "request_failed"
+    else:
+        result["status"] = ("limited" if result["limited"] else
+                            "returned" if entries else "empty_or_unconfirmed")
+
+
 def search_curated(query: str, profile: str = "all", provider: str = "all",
                    mode: str = "context", source: str = "",
-                   category: str = "") -> dict[str, Any]:
+                   category: str = "", combine: bool = False) -> dict[str, Any]:
     """Explicit provider-curated browse, with no cross-account calls or playback."""
     query = query.strip()
     if len(query) > 80 or mode not in ("context", "categories", "stations"):
@@ -1213,6 +1294,8 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
         raise ValueError("Invalid curated category identity")
     if category and not source:
         raise ValueError("Choose a source first")
+    if combine and (not source or category or mode != "context"):
+        raise ValueError("Combined discovery requires a source and no manual category")
     domains = {"all": {"spotify", "apple_music"}, "apple": {"apple_music"},
                "spotify": {"spotify"}}[provider]
     if mode != "context":
@@ -1227,7 +1310,7 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
         "semantic": interpret_context(query), "sources": sources,
         "source": None, "categories": [], "selected": None,
         "items": [], "status": "choose_source" if sources else "scope_unsupported",
-        "limited": False,
+        "limited": False, "combined": None, "combine_requested": combine,
     }
     if not source:
         return result
@@ -1238,6 +1321,9 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
     spotify = chosen["kind"] == "categories"
     if category and not spotify:
         raise ValueError("Stations do not have browse categories")
+    if combine and not spotify:
+        raise ValueError("Combined categories require a Spotify source")
+    deadline = time.monotonic() + 10
     try:
         root = f"{source}://{'categories' if spotify else 'stations'}"
         rows = client.command("music/browse", path=root)
@@ -1267,6 +1353,9 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
                     "matched_terms": _curated_name_matches(name, query),
                 })
             rank_context(result["categories"], result["semantic"])
+            if combine and result["semantic"]["state"] == "structured":
+                _combine_curated_categories(result, source, root, query, deadline)
+                return result
             if not category:
                 result["status"] = ("choose_category" if result["categories"]
                                     else "empty_or_unconfirmed")
@@ -1278,26 +1367,8 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
             rows = client.command("music/browse", path=f"{root}/{category}")
             if not isinstance(rows, list):
                 raise MAError("Unexpected category playlist listing")
-        seen = set()
-        for raw in rows:
-            if not isinstance(raw, dict) or raw.get("name") == "..":
-                continue
-            entry = _detail_item(raw, source, "playlist")
-            if (not entry or not entry.get("name") or not _visible_playlist(entry)
-                    or entry["search_availability"] == "reported_unavailable"):
-                result["limited"] = True
-                continue
-            if not spotify and not entry["uri"].split("/playlist/", 1)[-1].startswith("ra."):
-                result["limited"] = True
-                continue
-            if entry["uri"] in seen:
-                continue
-            seen.add(entry["uri"])
-            if len(result["items"]) >= 50:
-                result["limited"] = True
-                break
-            entry["matched_terms"] = _curated_name_matches(str(entry["name"]), query)
-            result["items"].append(entry)
+        result["items"], limited = _curated_playlist_entries(rows, source, spotify, query)
+        result["limited"] = result["limited"] or limited
         rank_context(result["items"], result["semantic"],
                      result["selected"]["name"] if result["selected"] else "")
         result["status"] = ("limited" if result["limited"] else
@@ -2325,12 +2396,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/search-curated":
                 query = self._query()
+                combine = query.get("combine", ["0"])[0]
+                if combine not in ("0", "1"):
+                    raise ValueError("Invalid combined discovery option")
                 self._send_json(search_curated(query.get("q", [""])[0],
                                                 query.get("profile", ["all"])[0],
                                                 query.get("provider", ["all"])[0],
                                                 query.get("mode", ["context"])[0],
                                                 query.get("source", [""])[0],
-                                                query.get("category", [""])[0]))
+                                                query.get("category", [""])[0],
+                                                combine == "1"))
                 return
             if path == "/api/search-genre":
                 query = self._query()

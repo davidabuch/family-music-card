@@ -165,13 +165,64 @@ def context_evidence(intent: dict[str, Any], name: str,
     return {"matched": matched, "missing": missing}
 
 
+def select_context_categories(categories: list[dict[str, Any]],
+                              limit: int = 3) -> list[dict[str, Any]]:
+    """Choose ranked verified folders that contribute distinct request facets."""
+    remaining = list(categories)
+    chosen = []
+    covered: set[str] = set()
+    while remaining and len(chosen) < limit:
+        def new_facets(entry: dict[str, Any]) -> set[str]:
+            return {m["kind"] for m in entry.get("context_evidence", {}).get("matched", [])
+                    } - covered
+
+        # Existing rank order breaks ties; never dispatch unrelated folders.
+        best = max(remaining, key=lambda entry: len(new_facets(entry)))
+        added = new_facets(best)
+        if not added:
+            break
+        covered |= added
+        chosen.append(best)
+        remaining.remove(best)
+    return chosen
+
+
+def combined_context_evidence(intent: dict[str, Any], name: str,
+                              categories: list[dict[str, str]]) -> dict[str, Any]:
+    """Combine only memberships actually observed for the same native URI."""
+    title = context_evidence(intent, name)
+    matches = {m["kind"]: m for m in title["matched"]}
+    for category in categories:
+        for match in context_evidence(intent, name, category["name"])["matched"]:
+            if match["origin"] != "category":
+                continue
+            previous = matches.get(match["kind"])
+            if previous is None or (previous["origin"] == "category"
+                                    and previous["match"] == "alias"
+                                    and match["match"] == "exact"):
+                matches[match["kind"]] = {
+                    **match, "category_id": category["id"],
+                    "category_name": category["name"],
+                }
+    return {
+        "matched": [matches[f["kind"]] for f in intent["facets"] if f["kind"] in matches],
+        "missing": [{"kind": f["kind"], "value": f["value"]}
+                    for f in intent["facets"] if f["kind"] not in matches],
+    }
+
+
 def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
                  category: str = "") -> None:
     """Stable lexicographic ranking; no additional provider requests."""
     if intent["state"] != "structured":
         return
     for entry in entries:
-        entry["context_evidence"] = context_evidence(intent, entry["name"], category)
+        if entry.get("curated_categories"):
+            entry["context_evidence"] = combined_context_evidence(
+                intent, entry["name"], entry["curated_categories"],
+            )
+        else:
+            entry["context_evidence"] = context_evidence(intent, entry["name"], category)
 
     def key(entry: dict[str, Any]) -> tuple[int, int, int, int]:
         matched = entry["context_evidence"]["matched"]
