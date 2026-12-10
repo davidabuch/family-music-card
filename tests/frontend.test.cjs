@@ -1259,3 +1259,53 @@ test('wider catalog rejects foreign query provenance and station identities',asy
   await run('runCuratedSearch(activeCuratedIntent(),"apple_music--fixture","",false,false,true)');
   assert.equal(run('state.searchResults.status'),"request_failed");
 });
+
+test('compound search routes only intended complete or explicit compound requests',()=>{
+  const {run}=standalone();
+  for(const query of ["Mellow acoustic rock from the 1970s, similar to the Eagles",
+    "rock similar to Fleetwood Mac","relaxing jazz from 1970s",
+    "discover: jazz from 1970s similar to Miles Davis without vocals"]){
+    assert.equal(run("parsePlanIntent("+JSON.stringify(query)+")").query,query);
+  }
+  for(const query of ["artists similar to Eagles","Eagles albums from 1970s",
+    "jazz albums from 1970s","relaxing jazz for dinner","Dreams"]){
+    assert.equal(run("parsePlanIntent("+JSON.stringify(query)+")"),null,query);
+  }
+});
+
+test('compound planner refuses foreign album provenance and mismatched years',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";state.searchProfile="david";
+    $("#searchInput").value="mellow rock from 1970s similar to Eagles";
+    showPlanResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    state.requests=[];
+    api=async path=>{
+      const p=JSON.parse(path.split("?")[1]);state.requests.push(p);
+      const source={id:"apple_music--fixture",supported:true};
+      const artist={uri:source.id+"://artist/2",name:"Related"};
+      return {query:p.q,profile:p.profile,provider:p.provider,
+        plan:{facets:[],era:{from:1970,to:1979},artist:"Eagles"},
+        sources:[source],source:p.source?source:null,seeds:[],
+        selected:p.seed?{uri:p.seed}:null,artists:p.seed?[artist]:[],
+        sections:p.seed?[{uri:artist.uri,status:"returned"}]:[],
+        items:p.seed?[{uri:source.id+"://album/1",year:1976,related_artists:[artist]}]:[],
+        status:p.seed?"returned":p.source?"choose_seed":"choose_source"};
+    };
+  `);
+  await run('runSearch()');
+  assert.equal(run('state.requests[0].source'),"");
+  assert.equal(run('state.searchResults.status'),"choose_source");
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture",seed:"apple_music--fixture://artist/1"})');
+  assert.equal(run('state.searchResults.status'),"returned");
+  run(`const validPlanApi=api;
+    api=async path=>{const data=await validPlanApi(path);data.items[0].year=1980;return data};
+  `);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture",seed:"apple_music--fixture://artist/1"})');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  run(`api=async path=>{const data=await validPlanApi(path);data.items[0].related_artists=[{uri:"apple_music--foreign://artist/2"}];return data};`);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture",seed:"apple_music--fixture://artist/1"})');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  run('state.literalSearchQuery=$("#searchInput").value');
+  assert.equal(run('activePlanIntent()'),null);
+});
