@@ -1367,3 +1367,12 @@ test('broader genre support is visibly distinct from full evidence',()=>{
   assert.match(text,/Broader provider genre label: Rock/);
   assert.match(text,/Unconfirmed: classic rock, dinner party/);
 });
+
+
+
+test('short ambiguous spelling is optional, not presented as a replacement',()=>{
+  const {run}=standalone();
+  const markup=run('searchCorrectionMarkup({suggested_query:"Bexx",correction_reason:"artist_alternative"})');
+  assert.match(markup,/Also try: /);
+  assert.doesNotMatch(markup,/Likely match/);
+});

@@ -15,6 +15,32 @@ from typing import Any
 KINDS = ("artists", "albums", "tracks", "playlists", "radio")
 
 
+MEDIA_TYPES = {"artist": "artists", "album": "albums", "song": "tracks",
+               "track": "tracks", "playlist": "playlists"}
+
+
+def media_query(query: str) -> tuple[str, str]:
+    """Recognize explicit media intent without rewriting ordinary title phrases."""
+    match = re.fullmatch(r"(artist|album|song|track|playlist)\s*:\s*(.+)",
+                         query.strip(), re.I)
+    if not match:
+        match = re.fullmatch(
+            r"(?:find|show|recommend)(?: me)?(?: the)? (artist|album|song|track|playlist) (.+)",
+            query.strip(), re.I,
+        )
+    if match:
+        return MEDIA_TYPES[match[1].lower()], match[2].strip()
+    # A bare playlist prefix or multiword title followed by "playlist" is
+    # conventional explicit media intent. Do not parse ordinary song titles
+    # such as "Song 2", or the literal name "The Playlist".
+    match = re.fullmatch(r"playlist\s+(.+)", query.strip(), re.I)
+    if not match:
+        match = re.fullmatch(r"(\S+(?:\s+\S+)+)\s+playlist", query.strip(), re.I)
+    if match:
+        return "playlists", match[1].strip()
+    return "", query
+
+
 def canonical(value: Any) -> str:
     """Compare aliases without rewriting the original provider query."""
     text = unicodedata.normalize("NFKD", str(value or "").casefold())
@@ -327,6 +353,71 @@ def _one_token_edit(query: str, target: str) -> bool:
             and _one_edit(removed[0], added[0]))
 
 
+def _artist_catalog_evidence(artists: list[dict[str, Any]],
+                             unique: dict[str, Any]) -> tuple[int, set[str]]:
+    """Count distinct credited titles and independent native service evidence."""
+    titles: set[str] = set()
+    domains: set[str] = set()
+    for kind in ("albums", "tracks"):
+        for item in unique[kind]:
+            if any(_credit_strength(artist, credit)
+                   for artist in artists for credit in item.get("artists", [])
+                   if isinstance(credit, dict)):
+                if item.get("search_availability") == "reported_unavailable":
+                    continue
+                title = canonical(item.get("name"))
+                if title:
+                    titles.add(title)
+                    if domain := _catalog_domain(item):
+                        domains.add(domain)
+    return len(titles), domains
+
+
+def _saved_artist(artist: dict[str, Any]) -> bool:
+    return str(artist.get("uri", "")).startswith("library://") or artist.get("favorite") is True
+
+
+def _playlist_choice(query: str, unique: dict[str, Any],
+                     literal_artists: list[dict[str, Any]]) -> bool:
+    """Prefer a corroborated curator-labeled playlist over a weaker artist claim."""
+    if not literal_artists or any(_saved_artist(a) for a in literal_artists):
+        return False
+    _, artist_domains = _artist_catalog_evidence(literal_artists, unique)
+    if len(artist_domains) >= 2:
+        return False
+    playlists = [p for p in unique["playlists"]
+                 if _exact_score(query, p.get("name")) >= 98 and _catalog_domain(p)]
+    return (len({_catalog_domain(p) for p in playlists}) >= 2
+            and any(p.get("search_curator_label") is True for p in playlists))
+
+
+def _strong_artist_alternative(query: str, unique: dict[str, Any],
+                               literal: list[dict[str, Any]]) -> str | None:
+    """Offer a one-edit alternative only when two catalogs corroborate it."""
+    if not literal or any(_saved_artist(a) for a in literal):
+        return None
+    if _artist_catalog_evidence(literal, unique)[0]:
+        return None
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for artist in unique["artists"]:
+        key = canonical(artist.get("name"))
+        short_edit = (3 <= len(query) <= 4 and " " not in query
+                      and " " not in key and _one_edit(query, key))
+        if _one_token_edit(query, key) or short_edit:
+            groups.setdefault(key, []).append(artist)
+    choices = []
+    for artists in groups.values():
+        if len({_catalog_domain(a) for a in artists} - {""}) < 2:
+            continue
+        count, domains = _artist_catalog_evidence(artists, unique)
+        if count >= 6 and len(domains) >= 2:
+            choices.append((count, str(artists[0]["name"])))
+    choices.sort(reverse=True)
+    if choices and (len(choices) == 1 or choices[0][0] >= choices[1][0] + 3):
+        return choices[0][1]
+    return None
+
+
 def _correction(query: str, unique: dict[str, Any],
                 support: dict[str, tuple[int, int]],
                 top: dict[str, Any] | None) -> tuple[str, str] | None:
@@ -376,7 +467,8 @@ def _correction(query: str, unique: dict[str, Any],
 
 def rank(query: str, results: dict[str, Any], limit: int,
          *, allow_correction: bool = True) -> dict[str, Any]:
-    key = canonical(query)
+    intended_kind, term = media_query(query)
+    key = canonical(term)
     unique = {kind: _unique(results.get(kind, [])) for kind in KINDS}
     # Apple name-only credit stubs are not browseable artist catalog identities.
     # Keep nested credit names for relevance, not as selectable seed results.
@@ -389,11 +481,16 @@ def rank(query: str, results: dict[str, Any], limit: int,
     ))
     artist = candidates[0] if candidates else None
     artist_intent = bool(artist and match_score(key, artist.get("name")) >= 98)
+    literal_artists = [i for i in candidates if _exact_score(key, i.get("name")) >= 98]
     collision = None
-    if artist_intent and artist is not None and support[artist["uri"]][1] <= 1:
+    if not intended_kind and artist_intent and artist is not None and support[artist["uri"]][1] <= 1:
         collision = _corroborated_title(key, unique)
         if collision:
             artist_intent = False
+    playlist_intent = (not intended_kind and artist_intent
+                       and _playlist_choice(key, unique, literal_artists))
+    if intended_kind and intended_kind != "artists" or playlist_intent:
+        artist_intent = False
     ordered = {}
     for kind, items in unique.items():
         if kind == "artists":
@@ -407,6 +504,11 @@ def rank(query: str, results: dict[str, Any], limit: int,
                      and _title_credit_key(item) == collision[1]),
                 -item_score(key, item, artist_intent),
             ))
+        elif kind == "playlists":
+            ranked = sorted(items, key=lambda item: (
+                -item_score(key, item, False),
+                -int(item.get("search_curator_label") is True),
+            ))
         else:
             ranked = sorted(items, key=lambda item: -item_score(key, item, artist_intent))
         ordered[kind] = _consolidate(ranked, kind)[:limit]
@@ -416,7 +518,15 @@ def rank(query: str, results: dict[str, Any], limit: int,
                 for item in ordered[kind]
             ]
     top = None
-    if artist_intent:
+    if intended_kind:
+        items = ordered[intended_kind]
+        if items and item_score(key, items[0], artist_intent) >= 98:
+            top = {"kind": intended_kind, "item": items[0]}
+        return {**{kind: ordered[kind] if kind == intended_kind else [] for kind in KINDS},
+                "top_result": top, "media_intent": intended_kind}
+    if playlist_intent and ordered["playlists"]:
+        top = {"kind": "playlists", "item": ordered["playlists"][0]}
+    elif artist_intent:
         top = {"kind": "artists", "item": artist}
     elif collision and ordered[collision[0]]:
         top = {"kind": collision[0], "item": ordered[collision[0]][0]}
@@ -431,7 +541,28 @@ def rank(query: str, results: dict[str, Any], limit: int,
                 top = {"kind": kind, "item": item}
                 best = score
     result = {**ordered, "top_result": top}
-    if allow_correction and (suggestion := _correction(key, unique, support, top)):
+    alternative = (_strong_artist_alternative(key, unique, literal_artists)
+                   if allow_correction and top and top["kind"] == "artists" else None)
+    if alternative:
+        # Very short queries remain literal. A clear longer spelling may
+        # rank first, but retain the exact typed-name artist choices.
+        if len(key) >= 5 and not _corroborated_title(key, unique):
+            corrected_result = rank(alternative, results, limit, allow_correction=False)
+            if (corrected_result["top_result"]
+                    and corrected_result["top_result"]["kind"] == "artists"):
+                preferred = corrected_result["artists"]
+                exact = [i for i in ordered["artists"] if i in literal_artists]
+                corrected_result["artists"] = _unique(preferred[:1] + exact + preferred[1:])[:limit]
+                corrected_result["playlists"] = ordered["playlists"]
+                corrected_result["suggested_query"] = alternative
+                corrected_result["correction_reason"] = "artist_collision"
+                return corrected_result
+        result["suggested_query"] = alternative
+        result["correction_reason"] = "artist_alternative"
+        return result
+    if allow_correction and not playlist_intent and (
+        suggestion := _correction(key, unique, support, top)
+    ):
         corrected, reason = suggestion
         reranked = rank(corrected, results, limit, allow_correction=False)
         corrected_top = reranked["top_result"]
@@ -467,7 +598,8 @@ def enhanced_search(
     query = query.strip()
     if not query or len(query) > 160:
         raise ValueError("Search must contain 1–160 characters")
-    original = retrieve(query)
+    _, term = media_query(query)
+    original = retrieve(term)
     result = rank(query, original, limit)
     # Do not let an unrelated exact-name hit prevent article-variant recovery.
     top = result["top_result"]
@@ -476,9 +608,9 @@ def enhanced_search(
                    and not any(_artist_support(
                        top["item"], {kind: original.get(kind, []) for kind in KINDS}
                    )))
-    alternate = variant(query) if top is None or weak_artist else None
+    alternate = variant(term) if top is None or weak_artist else None
     status = "results"
-    if alternate and alternate.casefold() != query.casefold():
+    if alternate and alternate.casefold() != term.casefold():
         try:
             extra = retrieve(alternate)
         except recoverable_errors:

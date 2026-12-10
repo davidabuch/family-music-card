@@ -174,3 +174,20 @@ def test_http_stream_flushes_before_final_and_rejects_named_profile(monkeypatch)
         http.shutdown()
         http.server_close()
         worker.join(timeout=5)
+
+
+def test_progressive_explicit_playlist_intent_uses_same_term_for_each_source(monkeypatch):
+    calls = []
+    def command(name, **args):
+        calls.append(args)
+        source = args["providers"][0]
+        return {"playlists": [{"uri": f"{source}://playlist/1", "name": "Example Mix"}],
+                "tracks": [candidate(source)]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.progressive_shared_search("Example Mix playlist", lambda value: None)
+    assert len(calls) == 3
+    assert all(c["search_query"] == "Example Mix" for c in calls)
+    assert result["top_result"]["kind"] == "playlists"
+    assert not result["tracks"]
+    assert result["search_meta"]["fallback_calls"] == 0

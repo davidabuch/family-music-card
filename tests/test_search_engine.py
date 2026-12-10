@@ -598,3 +598,96 @@ def test_single_service_or_unavailable_copies_do_not_override_exact_artist():
                "search_availability": "reported_unavailable"}]
     result = rank(title, {"artists": [artist], "tracks": tracks}, 40)
     assert result["top_result"]["item"]["uri"] == artist["uri"]
+
+
+def test_explicit_media_query_preserves_scope_and_only_requested_kind(monkeypatch):
+    calls = []
+    title = "A Shared Title"
+    def command(name, **args):
+        calls.append(args)
+        return {"artists": [media("apple_music://artist/123", title)],
+                "playlists": [media("apple_music://playlist/pl.123", title)],
+                "tracks": [media("apple_music://track/123", title, "Other Artist")]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    for query in ("playlist: A Shared Title", "playlist A Shared Title",
+                  "A Shared Title playlist", "find me the playlist A Shared Title"):
+        result = server.search_v2(query, "apple", profile="david")
+        assert result["top_result"]["kind"] == "playlists"
+        assert result["media_intent"] == "playlists"
+        assert not result["artists"] and not result["tracks"]
+    assert len(calls) == 4 and all(c["search_query"] == title for c in calls)
+    assert all(c["providers"] == ["library", "apple_music--qpuX24cG"] for c in calls)
+    assert server.media_query("Song 2") == ("", "Song 2")
+    assert server.media_query("The Playlist") == ("", "The Playlist")
+    assert server.media_query("spotify:track:example") == ("", "spotify:track:example")
+    assert rank("song: A Shared Title", {"tracks": [
+        media("apple_music://track/123", title, "Other Artist")]}, 40)["top_result"]["kind"] == (
+        "tracks"
+    )
+
+
+def test_curator_label_is_search_only_not_owner_identity():
+    raw = {"name": "Example Mix", "uri": "spotify--account://playlist/1", "owner": "Spotify"}
+    assert server._normalize_search_item(raw)["search_curator_label"] is True
+    assert "owner" not in server._normalize_search_item(raw)
+    assert "search_curator_label" not in server.normalize_item(raw)
+    raw["owner"] = "Some User"
+    assert "search_curator_label" not in server._normalize_search_item(raw)
+    raw.update(uri="apple_music://playlist/pl.123", owner="Apple Music Jazz")
+    assert server._normalize_search_item(raw)["search_curator_label"] is True
+    raw["uri"] = "spotify://playlist/2"
+    assert "search_curator_label" not in server._normalize_search_item(raw)
+
+
+def test_playlist_collision_needs_independent_evidence_and_preserves_supported_artist():
+    name = "An Exact Playlist Name"
+    artist = media("spotify--a://artist/1", name)
+    playlists = [
+        media("spotify--a://playlist/2", name),
+        {**media("spotify--a://playlist/3", name), "search_curator_label": True},
+        media("apple_music://playlist/pl.1", name),
+    ]
+    tracks = [media(f"spotify--a://track/{i}", f"Song {i}", name) for i in range(5)]
+    raw = {"artists": [artist], "playlists": playlists, "tracks": tracks}
+    result = rank(name, raw, 40)
+    assert result["top_result"]["item"]["uri"] == playlists[1]["uri"]
+    assert result["artists"] == [artist]
+    assert len(result["playlists"]) == 3
+    assert rank(name, {**raw, "playlists": playlists[:2]}, 40)["top_result"]["kind"] == "artists"
+    assert rank(name, {**raw, "artists": [{**artist, "favorite": True}]}, 40)[
+        "top_result"
+    ]["kind"] == "artists"
+    tracks.append(media("apple_music://track/1", "Another Song", name))
+    assert rank(name, raw, 40)["top_result"]["kind"] == "artists"
+
+
+def _strong_spelling_fixture(typed, correct):
+    artists = [media("spotify--a://artist/1", typed),
+               media("spotify--a://artist/2", correct),
+               media("apple_music://artist/123", correct)]
+    tracks = [media(f"{domain}://track/{i}", f"Recording {i}", correct)
+              for i, domain in enumerate(["apple_music", "spotify--a"] * 4)]
+    return {"artists": artists, "tracks": tracks}
+
+
+def test_strong_long_spelling_collision_ranks_corroborated_alternative_and_keeps_literal():
+    raw = _strong_spelling_fixture("Example Arttist", "Example Artist")
+    result = rank("Example Arttist", raw, 40)
+    assert result["top_result"]["item"]["name"] == "Example Artist"
+    assert result["suggested_query"] == "Example Artist"
+    assert result["correction_reason"] == "artist_collision"
+    assert result["artists"][1] == raw["artists"][0]
+    raw["tracks"].append(media("spotify--a://track/literal", "Actual Song", "Example Arttist"))
+    assert rank("Example Arttist", raw, 40)["top_result"]["item"]["name"] == "Example Arttist"
+    assert "suggested_query" not in rank("Example Arttist", raw, 40)
+
+
+def test_short_spelling_remains_literal_with_optional_strong_alternative():
+    raw = _strong_spelling_fixture("Bex", "Bexx")
+    result = rank("Bex", raw, 40)
+    assert result["top_result"]["item"]["name"] == "Bex"
+    assert result["suggested_query"] == "Bexx"
+    assert result["correction_reason"] == "artist_alternative"
+    raw["tracks"] = [i for i in raw["tracks"] if i["uri"].startswith("apple_music")]
+    assert "suggested_query" not in rank("Bex", raw, 40)

@@ -36,7 +36,7 @@ try:
         rank_context,
         select_context_categories,
     )
-    from standalone.search_engine import SearchCache, enhanced_search, rank
+    from standalone.search_engine import SearchCache, enhanced_search, media_query, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
     from context_search import (
@@ -47,7 +47,7 @@ except ModuleNotFoundError:  # Direct execution inside the standalone App image.
         rank_context,
         select_context_categories,
     )
-    from search_engine import SearchCache, enhanced_search, rank
+    from search_engine import SearchCache, enhanced_search, media_query, rank
     from temporary_groups import Observation, TemporaryGroups
 
 ROOT = Path(__file__).resolve().parent
@@ -80,7 +80,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.101"
+APP_VERSION = "0.2.102"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1063,6 +1063,18 @@ def _normalize_search_item(item: dict[str, Any]) -> dict[str, Any]:
     """Retain search-only evidence; do not modify favorites or playback."""
     normalized = normalize_item(item)
     normalized["search_availability"] = _search_availability(item)
+    # Keep only a service-brand curator label hint, not a private owner name.
+    # Music Assistant's owner is a display label, not verified identity.
+    uri = str(normalized.get("uri", ""))
+    owner = item.get("owner")
+    if "/playlist/" in uri and isinstance(owner, str):
+        label = owner.strip().casefold()
+        domain = uri.split("://", 1)[0].split("--", 1)[0]
+        if ((domain == "spotify" and label == "spotify")
+                or (domain == "apple_music" and (
+                    label == "apple music" or label.startswith("apple music ")
+                ))):
+            normalized["search_curator_label"] = True
     if isinstance(item.get("version"), str):
         normalized["version"] = item["version"]
     normalized["external_ids"] = [
@@ -2289,7 +2301,7 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
         return result
 
     if library_preview:
-        result = rank(query, retrieve(query), limit)
+        result = rank(query, retrieve(media_query(query)[1]), limit)
         result["search_meta"] = {"engine": "2", "status": "results", "stage": "library"}
     else:
         result = enhanced_search(query, retrieve, limit, (MAError, TimeoutError))
@@ -2352,6 +2364,7 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
     if not _progressive_allowed(query, "all", "all"):
         raise ValueError("Progressive search requires ordinary shared catalog text")
     started = time.monotonic()
+    _, search_term = media_query(query)
     parts: dict[str, dict[str, Any]] = {}
     states = dict.fromkeys(PROGRESSIVE_SOURCES, "pending")
     timings: dict[str, int] = {}
@@ -2361,7 +2374,7 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
     def retrieve(source: str) -> tuple[dict[str, Any] | None, int]:
         begin = time.monotonic()
         try:
-            data = _shared_search_candidates(query, [source], limit)
+            data = _shared_search_candidates(search_term, [source], limit)
         except (MAError, TimeoutError, ValueError, OSError):
             data = None
         return data, round((time.monotonic() - begin) * 1000)
@@ -2408,7 +2421,7 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
     # repeating the original aggregate query. Never retry a failed service.
     def fallback(term: str) -> dict[str, Any]:
         nonlocal fallback_calls, fallback_ms
-        if term == query:
+        if term == search_term:
             return combined
         fallback_calls += 1
         begin = time.monotonic()
