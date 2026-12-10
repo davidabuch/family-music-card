@@ -234,3 +234,75 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
         )
 
     entries.sort(key=key, reverse=True)
+
+def interpret_plan(query: str) -> dict[str, Any]:
+    """Parse a complete bounded compound request, not a general language model."""
+    text = re.sub(r"^(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+", "",
+                  query.strip(), flags=re.I)
+    text = re.sub(r"^discover\s*:\s*", "", text, flags=re.I)
+    result: dict[str, Any] = {"state": "unsupported", "facets": [],
+                              "era": None, "artist": "", "route": None}
+    if not text or len(text) > 160 or set(_words(text).split()) & NEGATIVE:
+        return result
+    # The artist is an unresolved literal seed, never an inferred identity.
+    relation = re.fullmatch(r"(.+?)(?:\s*,\s*|\s+)similar\s+to\s+(.+)", text, re.I)
+    artist = ""
+    if relation:
+        text, artist = relation.groups()
+        artist = artist.strip()
+        if (not artist or len(artist) > 80
+                or re.search(r"\b(?:similar to|from|released in|with|and|or)\b", artist, re.I)):
+            return result
+    period = re.search(r"\s+(?:from|in|released in)\s+(?:the\s+)?"
+                       r"((?:18|19|20)\d{2})(s?)$", text, re.I)
+    era = None
+    if period:
+        start = int(period[1])
+        if period[2] and start % 10:
+            return result
+        era = {"from": start, "to": start + 9 if period[2] else start}
+        text = text[:period.start()].strip()
+    intent = interpret_context(text)
+    if intent["state"] != "structured":
+        return result
+    facets = intent["facets"]
+    genre = next((f for f in facets if f["kind"] == "genre"), None)
+    if not genre or not (artist or (era and len(facets) > 1)):
+        return result
+    return {"state": "structured", "facets": facets, "era": era, "artist": artist,
+            "route": "related_albums" if artist else "library_genre_era"}
+
+
+def plan_album_evidence(plan: dict[str, Any], genres: list[str],
+                        year: Any, related: bool) -> dict[str, Any]:
+    """Album evidence uses native metadata, never title/category mood inference."""
+    matched = []
+    missing = []
+    for facet in plan["facets"]:
+        value = facet["value"]
+        if facet["kind"] == "genre":
+            aliases = GENRES[facet["concept"]]
+            label = next((g for g in genres if _words(g) in aliases), None)
+            if label:
+                matched.append({"kind": "genre", "value": value,
+                                "origin": "genre_metadata", "match": "exact", "phrase": label})
+                continue
+        missing.append({"kind": facet["kind"], "value": value})
+    era = plan["era"]
+    if era:
+        value = str(era["from"]) if era["from"] == era["to"] else (
+            f"{era['from']}–{era['to']}"
+        )
+        if type(year) is int and era["from"] <= year <= era["to"]:
+            matched.append({"kind": "era", "value": value, "origin": "release_year",
+                            "match": "exact", "phrase": str(year)})
+        else:
+            missing.append({"kind": "era", "value": value})
+    if plan["artist"]:
+        if related:
+            matched.append({"kind": "relation", "value": plan["artist"],
+                            "origin": "native_relation", "match": "exact",
+                            "phrase": "Provider similar artist"})
+        else:
+            missing.append({"kind": "relation", "value": plan["artist"]})
+    return {"matched": matched, "missing": missing}
