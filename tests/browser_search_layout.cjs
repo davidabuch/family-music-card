@@ -19,12 +19,15 @@ const album = {uri:"library://album/1",name:"Hotel California",media_type:"album
 
 test("WebKit search results remain visible and scrollable above reduced viewport", async () => {
   let finishStream = null;
+  let streamCount = 0;
+  const fullAlbums = Array.from({length:40},(_,i)=>({...album,uri:"library://album/"+i,name:"Album "+(i+1)}));
   const server = http.createServer((req,res)=>{
     if (req.url.startsWith("/api/search-stream?")) {
+      streamCount++;
       res.writeHead(200, {"Content-Type":"application/x-ndjson", "Cache-Control":"no-store"});
       const initial={artists:[artist],albums:[],tracks:[],playlists:[],radio:[],top_result:{kind:"artists",item:artist},search_meta:{stage:"stream",source_states:{library:"results_returned",apple_music:"pending",spotify:"pending"}}};
       res.write(JSON.stringify({event:"snapshot",data:initial})+"\n");
-      finishStream=()=>res.end(JSON.stringify({event:"complete",data:{...initial,tracks,search_meta:{stage:"full",source_states:{library:"results_returned",apple_music:"results_returned",spotify:"results_returned"}}}})+"\n");
+      finishStream=()=>res.end(JSON.stringify({event:"complete",data:{...initial,tracks,albums:fullAlbums,search_meta:{stage:"full",source_states:{library:"results_returned",apple_music:"results_returned",spotify:"results_returned"}}}})+"\n");
       return;
     }
     const file = path.resolve(web, "." + new URL(req.url,"http://localhost").pathname);
@@ -86,9 +89,12 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           return {overflow,top:el.scrollTop};
         });
         assert.ok(scroll.overflow && scroll.top>0,"results must scroll independently");
+        await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Updating results"}).waitFor();
+        assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),true);
+        const activeStreamCount=streamCount;
         await page.locator("#searchInput").press("Enter");
         await page.waitForFunction(()=>document.activeElement?.id!=="searchInput");
-        await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Updating results"}).waitFor();
+        assert.equal(streamCount,activeStreamCount,"Enter must not duplicate active automatic catalog");
         assert.ok(finishStream,"origin must have sent an incomplete snapshot");
         finishStream();finishStream=null;
         await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Catalog results"}).waitFor();
@@ -96,6 +102,8 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));
         },height);
+        await page.locator('[data-search-all="albums"]').click();
+        assert.equal(await page.locator('[data-search-kind="albums"] .playable').count(),40);
         await page.locator("#searchOptions > summary").click();
         await page.locator('[data-search-profile="david"]').click();
         await page.locator('[data-provider="spotify"]').click();

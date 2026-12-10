@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.82";
+const APP_VERSION = "0.2.83";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -11,6 +11,7 @@ const state = {
   searchProfile: localStorage.getItem("family-music-search-profile") || "all",
   searchRequestId: 0,
   searchController: null,
+  searchFullKey: null,
   singleResponseCatalog: localStorage.getItem("family-music-single-response") === "true",
   searchPreviewTimer: null,
   searchPreferenceEpoch: 0,
@@ -1051,9 +1052,11 @@ function searchItemMarkup(item, row = false) {
     availability + options + '</div>';
 }
 
-function searchSection(title, kind, items, row = false) {
-  return '<section class="section" data-search-kind="' + kind + '"><h3>' + title +
-    '</h3><div class="' + (row ? "recent-list" : "grid") + '">' +
+function searchSection(title, kind, items, row = false, total = 0) {
+  const more = total ? '<button type="button" class="search-see-all" data-search-all="' +
+    kind + '">See all ' + total + '</button>' : "";
+  return '<section class="section" data-search-kind="' + kind + '"><div class="search-section-heading"><h3>' +
+    title + '</h3>' + more + '</div><div class="' + (row ? "recent-list" : "grid") + '">' +
     items.map((item) => searchItemMarkup(item, row)).join("") + '</div></section>';
 }
 
@@ -1189,9 +1192,9 @@ function showSearchResults() {
     playlists: "Playlists", radio: "Stations"};
   const sections = [];
   const groups = [];
-  const add = (title, kind, items, row = false) => {
+  const add = (title, kind, items, row = false, total = 0) => {
     if (!items.length) return;
-    sections.push(searchSection(title, kind, items, row));
+    sections.push(searchSection(title, kind, items, row, total));
     groups.push({kind, items});
   };
   if (state.searchType === "all") {
@@ -1202,7 +1205,8 @@ function showSearchResults() {
     for (const kind of ["tracks", "artists", "albums", "playlists", "radio"]) {
       const items = ranked(kind, data[kind] || []).filter(item =>
         !(top?.kind === kind && item.uri === top.item?.uri));
-      add(titles[kind], kind, items.slice(0, 6), preview || kind === "tracks");
+      add(titles[kind], kind, items.slice(0, 6), preview || kind === "tracks",
+        items.length > 6 ? (data[kind] || []).length : 0);
     }
   } else {
     const key = SEARCH_TYPES[state.searchType] || "albums";
@@ -1217,7 +1221,7 @@ function showSearchResults() {
     ? '<div class="favorites-profile-note">' + (data.search_meta.full_failed
       ? "Library matches only · catalog unavailable. Tap Search to retry."
       : data.search_meta.full_pending
-        ? "Library matches · searching catalog…"
+        ? "Library matches · expanding to the full catalog…"
         : "Library matches · Search for full catalog.") + '</div>'
     : data.search_meta?.status === "partial"
     ? '<div class="empty">Some results may be missing. Try again in a moment.</div>'
@@ -1229,6 +1233,15 @@ function showSearchResults() {
       : preview ? '<div class="empty">No library matches.</div>'
       : '<div class="empty">No matching music found. Try another search or provider.</div>'));
   body.querySelector("#searchCorrection")?.addEventListener("click", () => applySearchCorrection(data));
+  body.querySelectorAll("[data-search-all]").forEach(button => button.addEventListener("click", () => {
+    const type = Object.keys(SEARCH_TYPES).find(key => SEARCH_TYPES[key] === button.dataset.searchAll);
+    if (!type || state.searchResults !== data) return;
+    state.artistFilter = null;
+    state.searchType = type;
+    syncSearchType();
+    showSearchResults();
+    scrollSearchToTop();
+  }));
   body.querySelectorAll("[data-search-kind]").forEach((section, index) => {
     const {kind, items} = groups[index];
     if (kind === "artists") {
@@ -1281,10 +1294,20 @@ function syncSearchViewport() {
     root.clientHeight - viewport.height > 100);
 }
 
+function searchScopeKey(query = $("#searchInput").value.trim()) {
+  return JSON.stringify([query,state.provider,state.searchProfile,state.searchEngine,state.singleResponseCatalog]);
+}
+
 function submitSearch() {
   closeSearchOptions();
   scrollSearchToTop();
   $("#searchInput").blur?.();
+  // The keyboard Search key must not dispatch a duplicate of an automatic
+  // catalog search already admitted for the same query and account scope.
+  if (state.searchController && state.searchFullKey === searchScopeKey()) {
+    if (state.searchResults) showSearchResults();
+    return;
+  }
   return runSearch();
 }
 
@@ -1301,17 +1324,54 @@ function cancelSearch() {
   ++state.searchRequestId;
   state.searchController?.abort();
   state.searchController = null;
+  state.searchFullKey = null;
   if (state.searchPreviewTimer !== null) window.clearTimeout(state.searchPreviewTimer);
   state.searchPreviewTimer = null;
 }
 
 function scheduleSearchPreview() {
   const query = $("#searchInput").value.trim();
-  if (state.searchEngine !== "2" || query.length < 3 || /^[a-z][a-z0-9+.-]*:/i.test(query)) return;
-  state.searchPreviewTimer = window.setTimeout(() => {
+  if (state.searchEngine !== "2" || query.length < 3 || query.length > 160 ||
+      /^[a-z][a-z0-9+.-]*:/i.test(query)) return;
+  const key = searchScopeKey(query);
+  state.searchPreviewTimer = window.setTimeout(async () => {
     state.searchPreviewTimer = null;
-    if (state.view === "search") void runSearch({previewOnly:true});
+    if (state.view !== "search" || searchScopeKey() !== key) return;
+    const preview = runSearch({previewOnly:true, autoExpand:true});
+    const previewId = state.searchRequestId;
+    await preview;
+    if (state.view !== "search" || state.searchRequestId !== previewId || searchScopeKey() !== key) return;
+    // At least 900ms of typing inactivity, and the bounded local request
+    // has completed. Only the newest query may expand automatically.
+    state.searchPreviewTimer = window.setTimeout(() => {
+      state.searchPreviewTimer = null;
+      if (state.view === "search" && state.searchRequestId === previewId && searchScopeKey() === key)
+        void runSearch({automatic:true});
+    }, 550);
   }, 350);
+}
+
+function waitCatalogAdmission(ms, signal) {
+  return new Promise((resolve,reject) => {
+    if (signal.aborted) { reject(new Error("Search canceled")); return; }
+    const canceled = () => {window.clearTimeout(timer);reject(new Error("Search canceled"));};
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", canceled);
+      resolve();
+    },ms);
+    signal.addEventListener("abort", canceled, {once:true});
+  });
+}
+
+async function retryCatalogAdmission(load, signal, automatic) {
+  // Only 503 admission refusals, not upstream/stream failures. The origin
+  // bounds active work; canceled requests may still be completing upstream.
+  for (const delay of automatic ? [0,2000,4000] : [0]) {
+    if (delay) await waitCatalogAdmission(delay, signal);
+    if (signal.aborted) throw new Error("Search canceled");
+    try {return await load();}
+    catch (error) {if (error.status !== 503 || !automatic || delay === 4000) throw error;}
+  }
 }
 
 function progressiveCatalogEligible(query, previewOnly) {
@@ -1326,6 +1386,7 @@ async function readCatalogStream(path, options, onSnapshot) {
   if (!response.ok) {
     const error = new Error(response.status === 503
       ? "Catalog search is busy; try again shortly" : "Catalog search could not start");
+    error.status = response.status;
     error.unsupported = response.status === 404 || response.status === 405;
     throw error;
   }
@@ -1372,9 +1433,13 @@ async function readCatalogStream(path, options, onSnapshot) {
   }
 }
 
-async function runSearch({previewOnly = false} = {}) {
+async function runSearch({previewOnly = false, autoExpand = false, automatic = false} = {}) {
+  // Automatic expansion is called only by the scope- and generation-checked
+  // timer above. Preserve its already displayed library result during loading.
+  const retainedPreview = automatic && state.searchResults?.search_meta?.stage === "library"
+    ? state.searchResults : null;
   cancelSearch();
-  state.searchResults = null;
+  state.searchResults = retainedPreview;
   const query = $("#searchInput").value.trim();
   if (!query || (previewOnly && (state.searchEngine !== "2" ||
       query.length < 3 || /^[a-z][a-z0-9+.-]*:/i.test(query)))) {
@@ -1386,6 +1451,7 @@ async function runSearch({previewOnly = false} = {}) {
   const requestId = state.searchRequestId;
   const controller = new AbortController();
   state.searchController = controller;
+  if (!previewOnly) state.searchFullKey = searchScopeKey(query);
   const base = `/api/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(state.provider)}&profile=${encodeURIComponent(state.searchProfile)}&engine=${state.searchEngine}`;
   const current = () => requestId === state.searchRequestId && !controller.signal.aborted;
   const options = {signal: controller.signal};
@@ -1395,15 +1461,15 @@ async function runSearch({previewOnly = false} = {}) {
     showSearchResults();
   };
   if (progressiveCatalogEligible(query, previewOnly)) {
-    body.innerHTML = '<div class="empty">Searching catalog…</div>';
+    if (!retainedPreview) body.innerHTML = '<div class="empty">Searching catalog…</div>';
     let lastSnapshot = null;
     try {
       const streamPath = base.replace("/api/search?", "/api/search-stream?");
-      const final = await readCatalogStream(streamPath, options, data => {
+      const final = await retryCatalogAdmission(() => readCatalogStream(streamPath, options, data => {
         if (!current()) return;
         lastSnapshot = data;
         show(data);
-      });
+      }), controller.signal, automatic);
       show(final);
     } catch (error) {
       if (!current()) return;
@@ -1416,29 +1482,31 @@ async function runSearch({previewOnly = false} = {}) {
       } else if (lastSnapshot) {
         show({...lastSnapshot, search_meta:{...lastSnapshot.search_meta,
           status:"partial", stream_interrupted:true}});
+      } else if (retainedPreview) {
+        show({...retainedPreview, search_meta:{...retainedPreview.search_meta, full_failed:true, full_pending:false}});
       } else {
         body.innerHTML = '<div class="empty">' + escapeHtml(error.message) + '</div>';
       }
     } finally {
-      if (state.searchController === controller) state.searchController = null;
+      if (state.searchController === controller) {state.searchController = null;state.searchFullKey = null;}
     }
     return;
   }
   const usePreview = state.searchEngine === "2" && query.length >= 3
     && !/^[a-z][a-z0-9+.-]*:/i.test(query);
-  body.innerHTML = '<div class="empty">' +
+  if (!retainedPreview) body.innerHTML = '<div class="empty">' +
     (previewOnly ? "Searching library…" : "Searching…") + '</div>';
   let fullFinished = false;
-  let previewData = null;
-  const previewTask = usePreview ? api(base + "&stage=library", options).then(data => {
+  let previewData = retainedPreview;
+  const previewTask = usePreview && !retainedPreview ? api(base + "&stage=library", options).then(data => {
     previewData = data;
     if (!fullFinished && current()) {
       show({...data, search_meta: {...data.search_meta, stage:"library",
-        full_pending:!previewOnly}});
+        full_pending:!previewOnly || autoExpand}});
     }
   }).catch(() => {
     if (previewOnly && current()) {
-      body.innerHTML = '<div class="empty">Library preview unavailable. Tap Search for the full catalog.</div>';
+      body.innerHTML = '<div class="empty">Library preview unavailable. Searching the catalog shortly.</div>';
     }
   }) : Promise.resolve();
   try {
@@ -1446,7 +1514,7 @@ async function runSearch({previewOnly = false} = {}) {
       await previewTask;
       return;
     }
-    const data = await api(base, options);
+    const data = await retryCatalogAdmission(() => api(base, options), controller.signal, automatic);
     fullFinished = true;
     show(data);
     // A slow preview must never replace the finished full result.
@@ -1463,7 +1531,7 @@ async function runSearch({previewOnly = false} = {}) {
       body.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
     }
   } finally {
-    if (state.searchController === controller) state.searchController = null;
+    if (state.searchController === controller) {state.searchController = null;state.searchFullKey = null;}
   }
 }
 
