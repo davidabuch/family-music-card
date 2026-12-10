@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.93";
+const APP_VERSION = "0.2.94";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1153,12 +1153,14 @@ function contextEvidenceMarkup(entry) {
   const evidence=entry?.context_evidence;
   if (!evidence || !Array.isArray(evidence.matched) || !Array.isArray(evidence.missing)) return "";
   const parts=evidence.matched.map(m=>String(m.value)+" ("+
-    (m.origin==="category"?"category name":"title")+
+    (m.origin==="category"?(m.category_name?"category: "+String(m.category_name):"category name"):"title")+
     (m.match==="alias"?": "+String(m.phrase):"")+")");
   const missing=evidence.missing.map(m=>String(m.value));
   return '<div class="search-edition context-evidence">'+escapeHtml(
     (parts.length?"Evidence: "+parts.join(" · "):"No matching facet evidence")+
-    (missing.length?". Unconfirmed: "+missing.join(", "):""))+'</div>';
+    (missing.length?". Unconfirmed: "+missing.join(", "):""))+'</div>'+
+    (Array.isArray(entry.curated_categories)&&entry.curated_categories.length
+      ?'<div class="search-edition">Found in: '+escapeHtml(entry.curated_categories.map(c=>c.name).join(" · "))+'</div>':"");
 }
 
 function searchItemMarkup(item, row = false, showSource = false) {
@@ -1858,8 +1860,10 @@ function showCuratedResults(data,intent) {
   const semantic=data.semantic;
   const structured=semantic?.state==="structured" && Array.isArray(semantic.facets) && semantic.facets.length>0;
   const unsupported=semantic?.state==="unsupported";
+  const combined=data.combined;
+  const canCombine=source?.kind==="categories"&&intent.mode==="context"&&structured&&categories.some(c=>c.context_evidence?.matched?.length);
   const notes={
-    loading:"Loading provider discovery…",
+    loading:data.combine_requested?"Combining relevant provider categories…":"Loading provider discovery…",
     choose_source:"Choose a music service and account. No other account will be queried.",
     scope_unsupported:"No source supports this discovery mode within the selected profile and service. Change the filters yourself or use literal search.",
     choose_category:"Choose a native Spotify category.",
@@ -1900,6 +1904,13 @@ function showCuratedResults(data,intent) {
     (source?.kind==="stations"?'<p class="detail-notice">Personal stations returned for '+escapeHtml(source.label)+
       '; not a general mood catalog.</p>':"")+
     (notes[data.status]?'<p class="detail-notice">'+escapeHtml(notes[data.status])+'</p>':"")+
+    (combined?'<div class="relation-intent combined-discovery"><strong>Combined discovery</strong><p>'+escapeHtml(
+      combined.returned_count+" unique results from "+combined.sections.length+" selected native categories. "+
+      combined.sections.map(c=>c.name+": "+c.count+" ("+({returned:"returned",limited:"limited",empty_or_unconfirmed:"empty",request_failed:"failed",skipped_budget:"not requested"}[c.status]||c.status)+")").join(" · ")
+    )+'</p></div>':"")+
+    (canCombine&&data.status!=="loading"?'<button type="button" class="artist-source" id="combineCurated">'+
+      (combined?"Refresh combined results":"Combine relevant categories")+'</button>':"")+
+
     (data.limited&&data.status!=="limited"?'<p class="detail-notice">Some entries were omitted or the limit was reached.</p>':"")+
     (noNameMatch&&!unsupported?'<p class="detail-notice">No matching name evidence for this request. Other provider choices are shown for browsing, not as mood recommendations.</p>':"")+
     (review?'<div class="relation-intent curated-review"><strong>'+escapeHtml(review.name)+
@@ -1919,15 +1930,18 @@ function showCuratedResults(data,intent) {
   body.querySelectorAll("[data-curated-source]").forEach(button=>button.addEventListener("click",()=>{
     const next=sources[Number(button.dataset.curatedSource)];
     if (active()&&next&&data.status!=="loading"&&next.id!==source?.id)
-      void runCuratedSearch(intent,next.id);
+      void runCuratedSearch(intent,next.id,"",false,next.kind==="categories"&&intent.mode==="context"&&structured);
   }));
   body.querySelectorAll("[data-curated-category]").forEach(button=>button.addEventListener("click",()=>{
     const next=categories[Number(button.dataset.curatedCategory)];
     if (active()&&next&&source&&data.status!=="loading"&&next.id!==selected?.id)
       void runCuratedSearch(intent,source.id,next.id);
   }));
+  body.querySelector("#combineCurated")?.addEventListener("click",()=>{
+    if(active()&&canCombine)void runCuratedSearch(intent,source.id,"",false,true);
+  });
   body.querySelector("#curatedRetry")?.addEventListener("click",()=>{
-    if(active())void runCuratedSearch(intent,source?.id||"",selected?.id||"");
+    if(active())void runCuratedSearch(intent,source?.id||"",selected?.id||"",false,!!data.combine_requested);
   });
   body.querySelectorAll('[data-search-kind="playlists"]').forEach(section=>
     wirePlayable(section,[items],null,item=>{
@@ -1943,7 +1957,7 @@ function showCuratedResults(data,intent) {
   });
 }
 
-async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false) {
+async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false,combine=false) {
   const key=searchScopeKey();
   const prior=state.searchResults?.curated_mode&&state.searchResults.query===intent.seed&&
     state.searchResults.mode===intent.mode&&state.searchResults.curated_scope_key===key
@@ -1953,7 +1967,7 @@ async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false
   const loading={curated_mode:true,curated_scope_key:key,query:intent.seed,mode:intent.mode,status:"loading",
     sources:prior?.sources||[],source:prior?.sources?.find(s=>s.id===sourceId)||null,
     categories:sourceId===prior?.source?.id?prior.categories||[]:[],
-    selected:prior?.categories?.find(c=>c.id===categoryId)||null,items:[]};
+    selected:prior?.categories?.find(c=>c.id===categoryId)||null,items:[],combine_requested:combine,semantic:prior?.semantic};
   const controller=new AbortController();
   const id=state.searchRequestId;
   state.searchController=controller;
@@ -1964,7 +1978,7 @@ async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false
   show(loading);
   try {
     const params=new URLSearchParams({q:intent.seed,mode:intent.mode,profile:state.searchProfile,
-      provider:state.provider,source:sourceId,category:categoryId});
+      provider:state.provider,source:sourceId,category:categoryId,combine:combine?"1":"0"});
     const data=await retryCatalogAdmission(()=>api("/api/search-curated?"+params,{signal:controller.signal}),
       controller.signal,automatic);
     if(!current())return;
@@ -1972,6 +1986,8 @@ async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false
       !Array.isArray(data.sources)||!Array.isArray(data.categories)||!Array.isArray(data.items)||
       (sourceId?data.source?.id!==sourceId:!!data.source||data.categories.length>0||data.items.length>0)||
       (categoryId&&data.status!=="request_failed"&&data.selected?.id!==categoryId)||
+      (combine&&data.combine_requested!==true)||(!combine&&data.combined)||
+      (data.combined&&(!Array.isArray(data.combined.sections)||data.selected||data.source?.kind!=="categories"))||
       data.items.some(item=>!sourceId||!String(item.uri).startsWith(sourceId+"://playlist/")))
       throw new Error("Provider discovery response unavailable");
     show({...data,curated_mode:true,curated_scope_key:key});
