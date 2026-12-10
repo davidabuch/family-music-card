@@ -1216,12 +1216,14 @@ function clearSearchText() {
 }
 
 function closeSearchDetail() {
+  const scroll = state.searchDetail?.scrollTop;
   state.searchDetailController?.abort();
   state.searchDetailController = null;
   state.searchDetail = null;
   $("#searchDetail").hidden = true;
   $("#searchView").classList.remove("detail-open");
   $("#searchDetailBody").innerHTML = "";
+  if (scroll !== undefined) $("#searchScroll").scrollTop = scroll;
 }
 
 function detailSourceHint(item) {
@@ -1296,7 +1298,7 @@ function renderSearchDetail() {
         (data.truncated ? '<p class="detail-notice">Showing up to 200 tracks.</p>' : ''));
   body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>void openSearchDetail(item,kind));
   body.querySelectorAll("[data-detail-play]").forEach(button=>button.addEventListener("click",async()=>{
-    if (state.searchDetail !== context || state.pendingUri) return;
+    if (state.searchDetail !== context || state.pendingUri || searchScopeKey() !== context.key) return;
     const media = playables[Number(button.dataset.detailPlay)];
     if (!media) return;
     await playItem(media,button,accepted=>recordSearchPreference(context.profile,context.epoch,accepted));
@@ -1308,7 +1310,8 @@ async function openSearchDetail(item, kind) {
   state.searchDetailController?.abort();
   const controller = new AbortController();
   const context = {item,kind,profile:state.searchProfile,epoch:state.searchPreferenceEpoch,
-    provider:state.provider,key:searchScopeKey(),data:null,error:null};
+    provider:state.provider,key:searchScopeKey(),data:null,error:null,
+    scrollTop:state.searchDetail?.scrollTop ?? $("#searchScroll").scrollTop};
   state.searchDetail = context;
   state.searchDetailController = controller;
   closeSearchOptions();

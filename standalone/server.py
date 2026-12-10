@@ -1071,7 +1071,9 @@ def _detail_route(uri: str, profile: str, provider: str,
         raise ValueError("Unknown search profile")
     if provider not in ("all", "apple", "spotify"):
         raise ValueError("Unknown search provider")
-    match = re.fullmatch(r"([a-zA-Z0-9_-]+)://(album|track)/([a-zA-Z0-9._-]{1,160})", uri)
+    match = re.fullmatch(
+        r"([a-zA-Z0-9_-]+)://(album|track)/([a-zA-Z0-9._-]{1,160})", uri
+    ) if isinstance(uri, str) else None
     if not match:
         raise ValueError("Expected an exact album or track catalog URI")
     source, kind, item_id = match.groups()
@@ -1181,7 +1183,16 @@ def search_detail(uri: str, profile: str = "all", provider: str = "all",
                 )
             else:
                 ids = {m["item_id"] for m in _detail_mappings(raw_album, source)}
-                # Exact native album mapping from the full track record only.
+                # A compact parent may omit mappings; verify its exact ID by
+                # loading the album from the already verified track source.
+                if not ids:
+                    parent_uri = raw_album.get("uri", "")
+                    match = re.fullmatch(
+                        r"([a-zA-Z0-9_-]+)://album/([a-zA-Z0-9._-]{1,160})",
+                        parent_uri if isinstance(parent_uri, str) else "",
+                    )
+                    if match and match[1] in (source, source.split("--")[0]):
+                        ids.add(match[2])
                 if len(ids) != 1:
                     raise ValueError("Album source is unverified")
                 album_source, album_id = source, next(iter(ids))
