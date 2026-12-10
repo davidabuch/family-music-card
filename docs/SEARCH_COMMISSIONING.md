@@ -82,3 +82,8 @@ returned correct artist and one track, with existing account completeness warnin
 Eagles 33 track cards retained 38 source URIs; The Eagles 32 cards retained 38.
 Backend recording grouping HA OBSERVED. Actual iOS source-choice interaction and
 physical playback NOT RUN. No playback stimulus or MA configuration changes.
+
+## 0.2.75 latency candidate
+Bounded cache, in-flight sharing, search admission, browser abort and timing
+metadata implemented. Cold upstream latency and progressive delivery outstanding.
+Candidate CI and live measurements pending.
