@@ -48,6 +48,8 @@ test("WebKit search results remain visible and scrollable above reduced viewport
       try {
         const page=await context.newPage();
         const playRequests=[];
+        let holdArtistDiscovery = false;
+        let releaseArtistDiscovery = null;
         await page.addInitScript(()=>{
           const viewport=new EventTarget();
           Object.assign(viewport,{height:window.innerHeight,offsetTop:0,scale:1});
@@ -63,6 +65,9 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/play"){playRequests.push(route.request().postDataJSON());json={accepted:true};}
           if(url.pathname==="/api/search-discovery"){
             if (url.searchParams.get("uri")==="apple_music--fixture://artist/1") {
+              if (holdArtistDiscovery) {
+                await new Promise(resolve=>{releaseArtistDiscovery=resolve;});
+              }
               json={selected:artist,catalog:{uri:"apple_music--fixture://artist/1",label:"Apple Music · David"},
                 catalog_choices:[{uri:"apple_music--fixture://artist/1",label:"Apple Music · David"}],
                 artists:[relatedArtist],status:"returned"};
@@ -91,7 +96,9 @@ test("WebKit search results remain visible and scrollable above reduced viewport
             top_result:{kind:"artists",item:artist},
             search_meta:{stage:url.searchParams.get("stage")||"full",status:"results"}
           };
-          await route.fulfill({json});
+          await route.fulfill({json}).catch(error=>{
+            if (url.pathname!=="/api/search-discovery") throw error;
+          });
         });
         await page.goto("http://127.0.0.1:"+server.address().port+"/");
         await page.locator("#openSearch").click();
@@ -135,6 +142,15 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(await page.locator("#searchDetailTitle").textContent(),"Artist");
         assert.equal(await page.locator('#searchDetail [data-search-kind="albums"] .playable').count(),40);
         assert.equal(await page.locator('#searchDetail [data-search-kind="tracks"] .playable').count(),8);
+        holdArtistDiscovery=true;
+        await page.locator("#discoverSongs").click();
+        await page.locator('section[aria-label="Similar artists"]').filter({hasText:"Finding similar artists"}).waitFor();
+        await page.locator('#searchDetail [data-search-kind="albums"] .playable').first().click();
+        await page.locator("#searchDetail .detail-track").first().waitFor();
+        await page.locator("#closeSearchDetail").click();
+        await page.locator("#discoverSongs").waitFor();
+        holdArtistDiscovery=false;
+        releaseArtistDiscovery?.();
         await page.locator("#discoverSongs").click();
         await page.locator('section[aria-label="Similar artists"] .playable').first().waitFor();
         assert.equal(playRequests.length,0,"related artist discovery must not play");
