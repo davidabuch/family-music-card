@@ -140,3 +140,15 @@ cannot prove individual identity; no use of shared history or inferred favorites
 Opt-in local selection counters and relevance-tier tie-breaker implemented.
 CI and live asset/metadata verification pending; actual browser opt-in and
 physical playback remain NOT RUN. No preference data collected by commissioning.
+
+## 0.2.78 live verification
+PR #129 merged 6db59fd257442cfc1aac3d79f9b2257959a2e37e; tested tree
+3a1a0a0753a012deb2588bcc16a6c9b63750140a matched, CI 48483518766 green.
+/api/info and /api/health confirmed 0.2.78, 19 players. Live Eagles and The
+Eagles retained correct Top Result and relevance 110 for artist-related tracks.
+Hotel Californa Eagles retained correct track/suggestion, relevance 120 and
+consolidated source counts. Eag library preview 8 ms at origin. Backend relevance
+HA OBSERVED; opt-in UI, actual selection recording and device-local preference
+behavior CODE TESTED/CI GREEN, not physically commissioned. No music played or
+preference data collected. Full cold catalog latency and profile-specific catalog
+completeness remain unresolved. The full 150-case acceptance benchmark is pending.
