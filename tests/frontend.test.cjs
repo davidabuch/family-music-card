@@ -490,3 +490,13 @@ test('standalone search artist matching is insensitive to articles and accents',
   assert.notEqual(run("searchArtistKey('Eagles')"), run("searchArtistKey('Eagles of Death Metal')"));
   assert.equal(run("state.searchType"), "all");
 });
+
+
+test('search recording source choices preserve original URIs and escape labels', () => {
+  const {run} = standalone();
+  const markup = run(`searchItemMarkup({uri:'apple_music://track/1',name:'Hotel California',version:'Live On MTV, 1994',search_sources:[{uri:'apple_music://track/1',album:{name:'<Live>'}},{uri:'spotify--account://track/2'}]},true)`);
+  assert.match(markup,/2 matching sources/);
+  assert.match(markup,/spotify--account:\/\/track\/2/);
+  assert.match(markup,/Apple Music · &lt;Live&gt;/);
+  assert.match(markup,/Live On MTV, 1994/);
+});

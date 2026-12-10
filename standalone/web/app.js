@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.73";
+const APP_VERSION = "0.2.74";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -992,10 +992,34 @@ function openSearchArtist(artist) {
   runSearch();
 }
 
+function searchSourceLabel(item) {
+  const scheme = String(item?.uri || "").split("://")[0];
+  const provider = scheme.split("--")[0];
+  const label = {apple_music: "Apple Music", spotify: "Spotify", library: "Library"}[provider]
+    || "Source";
+  const album = item?.album?.name;
+  return [label, album].filter(Boolean).join(" · ");
+}
+
+function searchItemMarkup(item, row = false) {
+  const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
+  const version = item.version ? '<div class="search-edition">' +
+    escapeHtml(item.version) + '</div>' : "";
+  if (!sources.length && !version) return itemMarkup(item, row);
+  const options = sources.length > 1
+    ? '<details class="search-sources"><summary>' + sources.length +
+      ' matching sources</summary>' + sources.map((source) =>
+        '<button type="button" class="search-source playable" data-uri="' +
+        escapeHtml(source.uri) + '">' + escapeHtml(searchSourceLabel(source)) +
+        '</button>').join("") + '</details>'
+    : "";
+  return '<div class="search-result">' + itemMarkup(item, row) + version + options + '</div>';
+}
+
 function searchSection(title, kind, items, row = false) {
   return '<section class="section" data-search-kind="' + kind + '"><h3>' + title +
     '</h3><div class="' + (row ? "recent-list" : "grid") + '">' +
-    items.map((item) => itemMarkup(item, row)).join("") + '</div></section>';
+    items.map((item) => searchItemMarkup(item, row)).join("") + '</div></section>';
 }
 
 function showSearchResults() {
@@ -1043,7 +1067,7 @@ function showSearchResults() {
         button.addEventListener("click", () =>
           openSearchArtist(findItem(button.dataset.uri, [items]))));
     } else {
-      wirePlayable(section, [items]);
+      wirePlayable(section, [items.flatMap(item => [item, ...(item.search_sources || [])])]);
     }
   });
 }

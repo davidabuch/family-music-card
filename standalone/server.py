@@ -57,7 +57,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.73"
+APP_VERSION = "0.2.74"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1012,6 +1012,23 @@ def search(query: str, provider: str = "all", limit: int = 40,
     }
 
 
+def _normalize_search_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Retain recording identity only for the new search path, not favorites."""
+    normalized = normalize_item(item)
+    if isinstance(item.get("version"), str):
+        normalized["version"] = item["version"]
+    normalized["external_ids"] = [
+        list(pair) for pair in item.get("external_ids") or []
+        if isinstance(pair, (list, tuple)) and len(pair) == 2
+        and pair[0] in ("isrc", "barcode") and isinstance(pair[1], str)
+    ]
+    metadata = item.get("metadata") or {}
+    explicit = metadata.get("explicit") if isinstance(metadata, dict) else None
+    if isinstance(explicit, bool):
+        normalized["explicit"] = explicit
+    return normalized
+
+
 def search_v2(query: str, provider: str = "all", limit: int = 40,
               profile: str = "all") -> dict[str, Any]:
     """Restore MA's library-suppressed catalog matches without widening account scope."""
@@ -1043,7 +1060,7 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
             for item in raw.get(kind, []):
                 if not isinstance(item, dict):
                     continue
-                normalized = normalize_item(item)
+                normalized = _normalize_search_item(item)
                 if not str(item.get("uri", "")).startswith("library://"):
                     result[kind].append(normalized)
                     continue

@@ -177,3 +177,100 @@ def test_unsupported_ambiguous_exact_artist_triggers_bounded_fallback():
     result = enhanced_search("The Eagles", retrieve, 40, ())
     assert calls == ["The Eagles", "Eagles"]
     assert result["top_result"]["item"]["name"] == "Eagles"
+
+
+def recording(uri, isrc="USWWW0202466", version="Live On MTV, 1994", duration=432,
+              explicit=False, artist="Eagles"):
+    return {"uri": uri, "name": "Hotel California", "version": version,
+            "duration": duration, "explicit": explicit, "artists": [{"name": artist}],
+            "external_ids": [["isrc", isrc]]}
+
+
+def test_matching_recordings_keep_all_provider_sources_and_versions():
+    apple = recording("apple_music://track/1")
+    spotify = recording("spotify--account://track/2")
+    other_live = recording("apple_music://track/3", isrc="USRH12000102",
+                           version="Live at the Forum, 2018", duration=507)
+    remaster = recording("spotify--account://track/4", isrc="USEE11300353",
+                         version="2013 Remaster", duration=391)
+    result = rank("Hotel California", {"tracks": [apple, spotify, other_live, remaster]}, 40)
+    assert len(result["tracks"]) == 3
+    assert result["tracks"][0]["uri"] == apple["uri"]
+    assert [i["uri"] for i in result["tracks"][0]["search_sources"]] == [
+        apple["uri"], spotify["uri"]
+    ]
+    assert "search_sources" not in apple
+    assert result["top_result"]["item"]["search_sources"][1]["uri"] == spotify["uri"]
+
+
+def test_conflicting_metadata_does_not_merge_even_with_same_isrc():
+    first = recording("spotify://track/1")
+    other = [
+        recording("spotify://track/2", version="Remastered"),
+        recording("spotify://track/3", duration=450),
+        recording("spotify://track/4", explicit=True),
+        recording("spotify://track/5", explicit=None),
+        recording("spotify://track/6", artist="Cover Band"),
+    ]
+    unknown = recording("spotify://track/7")
+    unknown.pop("version")
+    multiple = recording("spotify://track/8")
+    multiple["external_ids"].append(["isrc", "USEE11300353"])
+    result = rank("Hotel California", {"tracks": [first, *other, unknown, multiple]}, 40)
+    assert len(result["tracks"]) == 8
+    assert all("search_sources" not in i for i in result["tracks"])
+
+
+def test_dedup_happens_before_result_limit_and_does_not_chain_duration():
+    items = [recording("spotify://track/1", duration=430),
+             recording("spotify://track/2", duration=432),
+             recording("spotify://track/3", duration=434)]
+    result = rank("Hotel California", {"tracks": items}, 2)
+    assert len(result["tracks"]) == 2
+    assert len(result["tracks"][0]["search_sources"]) == 2
+    assert result["tracks"][1]["uri"] == items[2]["uri"]
+
+
+def test_barcode_and_version_guard_album_editions():
+    base = {"name": "Hotel California", "version": "",
+            "artists": [{"name": "Eagles"}], "external_ids": [["barcode", "603497923175"]]}
+    items = [{**base, "uri": "apple_music://album/1"},
+             {**base, "uri": "spotify://album/2"},
+             {**base, "uri": "spotify://album/3", "version": "2013 Remaster"},
+             {**base, "uri": "spotify://album/4", "external_ids": []}]
+    result = rank("Hotel California", {"albums": items}, 40)
+    assert len(result["albums"]) == 3
+    assert len(result["albums"][0]["search_sources"]) == 2
+
+
+def test_gateway_preserves_identity_and_provider_sources(monkeypatch):
+    apple = recording("apple_music://track/1")
+    spotify = recording("spotify--account://track/2")
+    for item in (apple, spotify):
+        item["metadata"] = {"explicit": False}
+        item["media_type"] = "track"
+    monkeypatch.setattr(server.client, "command", lambda *a, **kw: {"tracks": [apple, spotify]})
+    result = server.search_v2("Hotel California")
+    assert len(result["tracks"]) == 1
+    assert [i["uri"] for i in result["tracks"][0]["search_sources"]] == [
+        apple["uri"], spotify["uri"]
+    ]
+
+
+def test_apple_unknown_rating_groups_with_matching_spotify_nonexplicit():
+    apple = recording("apple_music://track/1", explicit=None)
+    spotify = recording("spotify://track/2", explicit=False)
+    result = rank("Hotel California", {"tracks": [apple, spotify]}, 40)
+    assert len(result["tracks"]) == 1
+    sources = result["tracks"][0]["search_sources"]
+    assert [i["explicit"] for i in sources] == [None, False]
+
+
+def test_unknown_rating_never_bridges_conflicting_known_ratings():
+    apple = recording("apple_music://track/1", explicit=None)
+    clean = recording("spotify://track/2", explicit=False)
+    explicit = recording("spotify://track/3", explicit=True)
+    for items in ([apple, clean, explicit], [explicit, apple, clean]):
+        result = rank("Hotel California", {"tracks": items}, 40)
+        assert len(result["tracks"]) == 3
+        assert all("search_sources" not in item for item in result["tracks"])
