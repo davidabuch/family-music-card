@@ -64,7 +64,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.85"
+APP_VERSION = "0.2.86"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1348,6 +1348,74 @@ def _artist_source_label(source: str) -> str:
     return f"{service} · {owner.title()}" if owner else service
 
 
+def search_discovery(uri: str, profile: str = "all", provider: str = "all",
+                     source_hint: str = "", catalog: str = "") -> dict[str, Any]:
+    """Read provider-related tracks from an exact seed; never modify a queue."""
+    source, kind, item_id = _detail_route(uri, profile, provider, source_hint)
+    if kind != "track":
+        raise ValueError("Similar songs require an exact song")
+    raw = client.command("music/item_by_uri", uri=_detail_uri(source, kind, item_id),
+                         allow_update_metadata=False)
+    selected = _detail_item(raw, source, kind, item_id)
+    if not selected:
+        raise MAError("Selected song could not be verified in this source")
+    choices = []
+    if source != "library":
+        choices.append({"uri": selected["uri"], "label": _artist_source_label(source)})
+    else:
+        # Never ask MA for library-seeded recommendations: it can choose
+        # a provider automatically. Require an explicit, verified native seed.
+        for owner, instances in FAVORITE_ACCOUNT_INSTANCES.items():
+            if profile not in ("all", owner):
+                continue
+            for instance in instances:
+                ids = {m["item_id"] for m in _detail_mappings(raw, instance)
+                       if m.get("available") is True}
+                if len(ids) != 1:
+                    continue
+                candidate = _detail_uri(instance, "track", next(iter(ids)))
+                try:
+                    _detail_route(candidate, profile, provider)
+                except ValueError:
+                    continue
+                choices.append({"uri": candidate, "label": _artist_source_label(instance)})
+    result: dict[str, Any] = {"selected": selected, "catalog_choices": choices,
+                              "catalog": None, "tracks": [], "status": "choose_source"}
+    if not choices:
+        result["status"] = "no_verified_source"
+        if catalog:
+            raise ValueError("Discovery source is not linked to this song")
+        return result
+    if source == "library" and not catalog:
+        return result
+    chosen = catalog or choices[0]["uri"]
+    choice = next((c for c in choices if c["uri"] == chosen), None)
+    if choice is None:
+        raise ValueError("Discovery source is not linked to this song")
+    listing_source, _, listing_id = _detail_route(chosen, profile, provider)
+    result["catalog"] = choice
+    try:
+        items = client.command("music/tracks/similar_tracks", item_id=listing_id,
+                               provider_instance_id_or_domain=listing_source, limit=25)
+        if not isinstance(items, list):
+            raise MAError("Unexpected related-track listing")
+        seen = {chosen}
+        omitted = len(items) > 25
+        for raw_track in items[:25]:
+            track = _detail_item(raw_track, listing_source, "track")
+            if not track or track["search_availability"] == "reported_unavailable":
+                omitted = True
+                continue
+            if track["uri"] not in seen:
+                result["tracks"].append(track)
+                seen.add(track["uri"])
+        result["status"] = ("limited" if omitted else "returned" if result["tracks"]
+                            else "empty_or_unconfirmed")
+    except (MAError, TimeoutError, ValueError, OSError):
+        result["status"] = "request_failed"
+    return result
+
+
 def search_v2(query: str, provider: str = "all", limit: int = 40,
               profile: str = "all", *, library_preview: bool = False) -> dict[str, Any]:
     """Restore MA's library-suppressed catalog matches without widening account scope."""
@@ -1818,7 +1886,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         is_search = urllib.parse.urlsplit(self.path).path in (
-            "/api/search", "/api/search-stream", "/api/search-detail"
+            "/api/search", "/api/search-stream", "/api/search-detail", "/api/search-discovery"
         )
         if is_search and not SEARCH_REQUEST_SLOTS.acquire(timeout=0.25):
             self._send_json({"error": "Search is busy; try again shortly"},
@@ -1959,6 +2027,14 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 _require_allowed_destination(queue_id)
                 self._send_json(recents(queue_id))
+                return
+            if path == "/api/search-discovery":
+                query = self._query()
+                self._send_json(search_discovery(query.get("uri", [""])[0],
+                                                 query.get("profile", ["all"])[0],
+                                                 query.get("provider", ["all"])[0],
+                                                 query.get("source", [""])[0],
+                                                 query.get("catalog", [""])[0]))
                 return
             if path == "/api/search-detail":
                 query = self._query()
