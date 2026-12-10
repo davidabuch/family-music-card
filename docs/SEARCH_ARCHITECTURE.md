@@ -135,3 +135,15 @@ Named profiles and selected services use existing account-scoped retrieval;
 no account substitutions. MA may suppress provider failures inside a successful
 response: empty remote results are unconfirmed, returned results do not prove
 completeness. Source timings exclude browser and proxy overhead.
+
+## Automatic full catalog expansion
+Supersedes explicit-only full retrieval for ordinary V2 text input. After 350 ms
+of inactivity run the existing library preview; after its completion and a
+further 550 ms expand the same query/scope if still current. Keep its local
+results visible. No forced keyboard dismissal. Named profile/provider/legacy
+scope and the single-response setting are unchanged; classic and shareable
+URI typing do not auto-expand. A matching active full request is reused on
+explicit submission. Automatic attempts retry admission HTTP 503 at most twice
+(2s, 4s), not provider or stream failures. Search overview remains capped at six
+additional items per category, with a See all count opening the full returned
+category in place, without changing catalog scope or issuing a new search.

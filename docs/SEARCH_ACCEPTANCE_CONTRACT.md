@@ -66,3 +66,9 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   cache, bounded concurrency and cancellation. No scope expansion; named
   profiles/links/single-service/legacy keep existing path. Actual WebKit stream
   rendering and origin line flushing must pass; proxy/iPhone delivery separate.
+
+- Automatic catalog expansion: two local Beatles albums must expand to the
+  returned catalog without explicit submission; preserve keyboard focus, scope,
+  preview and latest query identity. Enter reuses a matching active full search.
+  Bounded retries only on admission rejection. See all opens the returned 40
+  album fixtures without additional retrieval. Verify WebKit and iPhone.

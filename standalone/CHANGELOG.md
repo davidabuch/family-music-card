@@ -1,3 +1,13 @@
+## 0.2.83 — Automatic catalog expansion and category navigation
+
+- Typing previews local matches after 350 ms, then automatically expands the
+  settled query after another 550 ms, without dismissing the keyboard.
+- Preserve local matches while the full catalog loads. Explicit Search
+  reuses a matching active request; obsolete queries and scope changes cancel.
+- Retry only admission refusals, at most twice, not provider failures.
+- Show See all counts on truncated overview categories; reveal all returned
+  albums/songs/artists without a second search.
+
 ## 0.2.82 — Progressive shared streaming catalog
 
 - Everyone / All services full searches deliver library results, then independent

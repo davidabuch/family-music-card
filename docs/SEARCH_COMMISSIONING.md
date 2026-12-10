@@ -207,3 +207,19 @@ NDJSON stream, bounded worker/admission, source states and stable final fusion.
 Scope initially Everyone/All services ordinary explicit full search only. Named
 account completeness still unresolved. Exact candidate CI, live source timing
 and actual PWA interaction pending; no production changes or playback stimulus.
+
+## 0.2.82 live evidence
+PR #133 merged 3d4614e01e365bcd846c1af360b02f2a841924e9, exact tested tree
+ a8731a1b8f97caa3c825fc0897e9298bbaedec03, CI 48569015032 green. App 0.2.82
+healthy, 19 players. New Fleetwood Mac and Carole King combined searches showed
+correct Apple snapshot at 292/294ms; final at 6887/6958ms, Spotify upstream
+6628/6673ms. Origin timings, not phone display timing. User reports improvement.
+
+## 0.2.83 baseline and candidate
+User reported typing Beatles returned only two album choices. Live library
+preview returned The Beatles 1 and Past Masters Vols. 1 & 2, 2 albums; ordinary
+full API returned 40 albums and 39 tracks, including Abbey Road and Revolver.
+Live progressive endpoint returned both remote sources and correct final artist.
+Cause: explicit-only catalog expansion, plus overview cap of six per category.
+Implemented automatic debounced expansion and See all category access. No new
+provider/account configuration. CI, deployment and actual phone validation pending.
