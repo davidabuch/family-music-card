@@ -1,3 +1,10 @@
+## 0.2.96 — Compound music discovery planner
+
+- Interpret bounded combined genre, mood, listening context, release era and single similar-artist seed requests. Preserve the original and refuse unsupported constraints.
+- Explicitly choose an account and exact artist. Browse up to three native similar artists' album listings; verify native source, release year and genre labels, keeping unconfirmed mood/style visible.
+- Also support explicit shared-library genre and release-era exploration with mood and occasion unconfirmed. Never widen the selected scope automatically.
+- Preserve exact native identities, per-artist coverage, separate album review and literal/classic search. No generated recommendations, account fallback or automatic playback.
+
 ## 0.2.95 — Wider contextual playlist catalog
 
 - Add an explicit wider playlist catalog action for structured contextual requests on the selected Spotify or Apple Music instance.

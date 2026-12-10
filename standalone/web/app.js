@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.95";
+const APP_VERSION = "0.2.96";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1104,6 +1104,31 @@ function parseCuratedIntent(query) {
   return null;
 }
 
+// Only route compound forms here. The server is authoritative for the complete
+// grammar; the client never guesses a missing seed, year or constraint.
+function parsePlanIntent(query) {
+  const raw=String(query||"").trim();
+  if(!raw||raw.length>160)return null;
+  let text=raw.replace(/^(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+/i,"");
+  const explicit=/^discover\s*:/i.test(text);
+  if(explicit)text=text.replace(/^discover\s*:\s*/i,"");
+  const relation=/^(.*?)(?:\s*,\s*|\s+)similar\s+to(?:\s+.*)?$/i.exec(text);
+  const prefix=relation?relation[1]:text;
+  const period=/\s+(?:from|in|released in)\s+(?:the\s+)?(?:18|19|20)\d{2}s?$/i.exec(prefix);
+  const context=period?prefix.slice(0,period.index).trim():prefix;
+  const curated=parseCuratedIntent(context);
+  const genre=GENRE_INTENT_NAMES.has(context.toLowerCase().replace(/[-\s]+/g," "))||
+    context.toLowerCase()==="acoustic rock"||!!parseGenreIntent(context);
+  if((relation&&(curated||genre))||(period&&curated)||
+    (explicit&&(/\bsimilar\s+to\b/i.test(text)||/\b(?:18|19|20)\d{2}s?\b/i.test(text))))
+    return {query:raw};
+  return null;
+}
+
+function activePlanIntent(query = String($("#searchInput").value || "").trim()) {
+  return state.searchEngine==="2"&&state.literalSearchQuery!==query?parsePlanIntent(query):null;
+}
+
 function activeCuratedIntent(query = String($("#searchInput").value || "").trim()) {
   return state.searchEngine === "2" && state.literalSearchQuery !== query
     ? parseCuratedIntent(query) : null;
@@ -1165,6 +1190,21 @@ function contextEvidenceMarkup(entry) {
       ?'<div class="search-edition">Catalog query: '+escapeHtml(entry.catalog_queries.join(" · "))+'</div>':"");
 }
 
+function planEvidenceMarkup(item) {
+  const evidence=item?.plan_evidence;
+  if(!evidence||!Array.isArray(evidence.matched)||!Array.isArray(evidence.missing))return "";
+  const origins={genre_metadata:"provider genre",library_taxonomy:"library genre",
+    release_year:"reported release year",native_relation:"native similar artist"};
+  const matched=evidence.matched.map(m=>String(m.value)+" ("+
+    (origins[m.origin]||"evidence")+": "+String(m.phrase)+")");
+  const missing=evidence.missing.map(m=>String(m.value));
+  return '<div class="search-edition plan-evidence">'+escapeHtml(
+    (matched.length?"Evidence: "+matched.join(" · "):"No matching evidence")+
+    (missing.length?". Unconfirmed: "+missing.join(", "):""))+'</div>'+
+    (Array.isArray(item.related_artists)&&item.related_artists.length
+      ?'<div class="search-edition">Album listing: '+escapeHtml(item.related_artists.map(a=>a.name).join(" · "))+'</div>':"");
+}
+
 function searchItemMarkup(item, row = false, showSource = false) {
   const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
   const edition = [item.version,item.year].filter(Boolean).join(" · ");
@@ -1174,7 +1214,7 @@ function searchItemMarkup(item, row = false, showSource = false) {
   const availability = status ? '<div class="search-edition">' +
     escapeHtml(status) + '</div>' : "";
   const sourceLabel = showSource ? '<div class="search-edition">' + escapeHtml(searchSourceLabel(item)) + '</div>' : "";
-  const contextEvidence=contextEvidenceMarkup(item);
+  const contextEvidence=contextEvidenceMarkup(item)+planEvidenceMarkup(item);
   if (!sources.length && !version && !availability && !sourceLabel && !contextEvidence) return itemMarkup(item, row);
   const options = sources.length > 1
     ? '<details class="search-sources"><summary>' + sources.length +
@@ -2053,9 +2093,162 @@ async function runCuratedSearch(intent,sourceId="",categoryId="",automatic=false
   }
 }
 
+function showPlanResults(data,intent) {
+  const body=$("#searchBody");
+  const key=searchScopeKey();
+  const plan=data.plan;
+  const sources=Array.isArray(data.sources)?data.sources:[];
+  const seeds=Array.isArray(data.seeds)?data.seeds:[];
+  const artists=Array.isArray(data.artists)?data.artists:[];
+  const sections=Array.isArray(data.sections)?data.sections:[];
+  const items=Array.isArray(data.items)?data.items:[];
+  const genre=data.genre;
+  const active=()=>state.searchResults===data&&state.view==="search"&&searchScopeKey()===key;
+  const status=data.status;
+  const notes={
+    loading:"Preparing compound discovery…",
+    unsupported:"This complete request cannot be interpreted safely. Try a supported genre, mood, release year or decade, and a single similar-artist seed; or search the original text.",
+    choose_source:"Choose a source before searching for the artist. Spotify does not supply similar artists through Music Assistant.",
+    choose_seed:"Select the intended artist. Native catalog search may omit some accounts or mapped results.",
+    choose_library:"This route uses the shared music library's genre associations. Choose Browse library to begin.",
+    choose_genre:"Choose a verified library genre. Broader genre names do not establish a narrower style.",
+    scope_unsupported:"This discovery route is unavailable within your selected filters. Change profile or service yourself, or search the original text.",
+    relation_unsupported:"This selected source does not expose native similar artists. No account was substituted.",
+    empty_or_unconfirmed:"No matching entries returned. The catalog or metadata may be incomplete.",
+    unverified_taxonomy:"Music genre identity could not be verified.",
+    no_verified_source:"No verified native artist source.",
+    request_failed:"Discovery request failed. Retry or choose another source.",
+    limited:"Bounded or incomplete results; some artists, albums or metadata may be missing."
+  };
+  const facets=Array.isArray(plan?.facets)?plan.facets.map(f=>f.kind+": "+f.value):[];
+  if(plan?.era)facets.push("release era: "+eraLabel(plan.era));
+  if(plan?.artist)facets.push("similar to: "+plan.artist);
+  const sourceButtons=sources.map((src,i)=>'<button type="button" class="artist-source'+
+    (data.source?.id===src.id?' active':'')+'" data-plan-source="'+i+'" aria-pressed="'+
+    String(data.source?.id===src.id)+'">'+escapeHtml(src.label+(src.supported?"":" · Similar artists unavailable"))+'</button>').join("");
+  const genreChoices=Array.isArray(genre?.choices)?genre.choices:[];
+  const genreButtons=genreChoices.map((g,i)=>'<button type="button" class="artist-source'+
+    (genre.selected?.id===g.id?' active':'')+'" data-plan-genre="'+i+'">'+escapeHtml(g.name)+'</button>').join("");
+  const sectionStatus={returned:"returned",limited:"limited",empty_or_unconfirmed:"empty or unconfirmed",
+    request_failed:"failed",skipped_budget:"not requested"};
+  const stats=genre?.era_stats;
+  body.innerHTML='<div class="relation-intent plan-intent"><strong>Combined music discovery</strong><p>'+
+    escapeHtml(intent.query)+'</p>'+
+    (facets.length?'<p class="plan-facets">Request: '+escapeHtml(facets.join(" · "))+'</p>':"")+
+    '<p>Native related-artist links, reported album years and genre labels are distinct evidence. Mood and occasion are not verified by album metadata. Results are not guaranteed musical matches.</p>'+
+    '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>'+
+    (sourceButtons?'<div class="artist-sources" aria-label="Compound discovery sources">'+sourceButtons+'</div>':"")+
+    (notes[status]?'<p class="detail-notice">'+escapeHtml(notes[status])+'</p>':"")+
+    (data.selected?'<p class="detail-notice">Selected artist: '+escapeHtml(data.selected.name)+'</p>'+
+      '<button type="button" class="artist-source" id="planChangeSeed">Choose another artist</button>':"")+
+    (status==="choose_library"?'<button type="button" class="artist-source" id="planLibrary">Browse shared library</button>':"")+
+    (genreButtons?'<div class="artist-sources" aria-label="Compound library genres">'+genreButtons+'</div>':"")+
+    (stats?'<p class="detail-notice">'+escapeHtml(stats.matched+" matching albums among "+stats.scanned+" verified entries; "+
+      stats.unknown_year+" unknown year, "+stats.outside_era+" outside era, "+stats.other_release+" other releases excluded.")+'</p>':"")+
+    (seeds.length?searchSection("Choose the intended artist","artists",seeds,true,0,true):"")+
+    (sections.length?'<div class="relation-intent plan-sections"><strong>Related-artist album coverage</strong><p>'+
+      escapeHtml(sections.map(s=>s.name+": "+s.count+" of "+s.scanned+" scanned ("+
+        (sectionStatus[s.status]||s.status)+")"+(plan?.era?", "+s.unknown_year+" unknown year, "+s.outside_era+" outside era, "+s.other_release+" other releases":"")).join(" · "))+
+      '</p><p>Up to three native related artists scanned; additional artists remain available below.</p></div>':"")+
+    (items.length?searchSection("Ranked album candidates ("+items.length+")","albums",items,true,0,true):"")+
+    (artists.length?searchSection("Native related artists (not genre or mood filtered)","artists",artists,true,0,true):"")+
+    (status==="request_failed"?'<button type="button" class="artist-source" id="planRetry">Retry discovery</button>':"");
+  body.querySelector("#literalSearch")?.addEventListener("click",()=>{
+    if(searchScopeKey()!==key)return;
+    state.literalSearchQuery=intent.query;
+    void submitSearch();
+  });
+  body.querySelectorAll("[data-plan-source]").forEach(button=>button.addEventListener("click",()=>{
+    const next=sources[Number(button.dataset.planSource)];
+    if(active()&&next&&status!=="loading"&&next.id!==data.source?.id)
+      void runPlanSearch(intent,{source:next.id});
+  }));
+  body.querySelector("#planChangeSeed")?.addEventListener("click",()=>{
+    if(active()&&data.source)void runPlanSearch(intent,{source:data.source.id});
+  });
+  body.querySelector("#planLibrary")?.addEventListener("click",()=>{
+    if(active())void runPlanSearch(intent,{library:true});
+  });
+  body.querySelectorAll("[data-plan-genre]").forEach(button=>button.addEventListener("click",()=>{
+    const choice=genreChoices[Number(button.dataset.planGenre)];
+    if(active()&&choice&&status!=="loading"&&choice.id!==genre.selected?.id)
+      void runPlanSearch(intent,{library:true,genre:choice.id});
+  }));
+  body.querySelector("#planRetry")?.addEventListener("click",()=>{
+    if(active())void runPlanSearch(intent,data.request||{});
+  });
+  body.querySelectorAll("[data-search-kind]").forEach(section=>{
+    const kind=section.dataset.searchKind;
+    const group=kind==="albums"?items:seeds.length?seeds:artists;
+    wirePlayable(section,[group],null,item=>{
+      if(!active())return;
+      if(kind==="artists"&&seeds.length)
+        return runPlanSearch(intent,{source:data.source.id,seed:item.uri});
+      return openSearchDetail(item,kind,kind==="artists"&&plan?.era?{era:plan.era}:{});
+    });
+  });
+}
+
+async function runPlanSearch(intent,options={},automatic=false) {
+  const key=searchScopeKey();
+  const prior=state.searchResults?.plan_mode&&state.searchResults.query===intent.query&&
+    state.searchResults.plan_scope_key===key?state.searchResults:null;
+  cancelSearch();
+  syncClearSearch();
+  const request={source:options.source||"",seed:options.seed||"",library:!!options.library,genre:options.genre||""};
+  const loading={plan_mode:true,plan_scope_key:key,query:intent.query,status:"loading",request,
+    plan:prior?.plan,sources:prior?.sources||[],source:prior?.sources?.find(s=>s.id===request.source)||null,
+    seeds:[],artists:[],items:[],sections:[]};
+  const controller=new AbortController();
+  const id=state.searchRequestId;
+  state.searchController=controller;
+  state.searchFullKey=key;
+  const current=()=>id===state.searchRequestId&&!controller.signal.aborted&&searchScopeKey()===key&&state.view==="search";
+  const show=data=>{state.searchResults=data;showPlanResults(data,intent);};
+  show(loading);
+  try {
+    const params=new URLSearchParams({q:intent.query,profile:state.searchProfile,provider:state.provider,
+      source:request.source,seed:request.seed,library:request.library?"1":"0",genre:request.genre});
+    const data=await retryCatalogAdmission(()=>api("/api/search-plan?"+params,{signal:controller.signal}),
+      controller.signal,automatic);
+    if(!current())return;
+    if(data?.query!==intent.query||data.profile!==state.searchProfile||data.provider!==state.provider||
+      !data.plan||!Array.isArray(data.plan.facets)||!Array.isArray(data.sources)||
+      !Array.isArray(data.seeds)||!Array.isArray(data.artists)||!Array.isArray(data.sections)||!Array.isArray(data.items)||
+      (request.source?data.source?.id!==request.source:!!data.source)||
+      (request.seed&&data.selected?.uri!==request.seed)||
+      (!request.seed&&(data.selected||data.artists.length||data.sections.length))||
+      (!request.library&&!request.seed&&data.items.length)||
+      (request.library&&data.source)||
+      (request.genre&&data.status!=="request_failed"&&data.genre?.selected?.id!==request.genre)||
+      data.seeds.length>20||data.artists.length>25||data.sections.length>3||data.items.length>(request.library?200:60))
+      throw new Error("Compound search response unavailable");
+    const nativeUri=(item,kind)=>!!request.source&&String(item.uri).startsWith(request.source+"://"+kind+"/");
+    if(data.seeds.some(item=>!nativeUri(item,"artist"))||data.artists.some(item=>!nativeUri(item,"artist"))||
+      data.items.some(item=>request.library?!/^library:\/\/album\/[0-9]+$/.test(item.uri):!nativeUri(item,"album"))||
+      new Set(data.items.map(x=>x.uri)).size!==data.items.length)
+      throw new Error("Compound search source unavailable");
+    const nativeArtists=new Set(data.artists.map(a=>a.uri));
+    const successfulSections=new Set(data.sections.filter(s=>["returned","limited"].includes(s.status)).map(s=>s.uri));
+    if(data.sections.some(s=>!nativeArtists.has(s.uri))||
+      (!request.library&&data.items.some(item=>!Array.isArray(item.related_artists)||!item.related_artists.length||
+        item.related_artists.some(a=>!successfulSections.has(a.uri))))||
+      (data.plan.era&&data.items.some(item=>!Number.isInteger(item.year)||
+        item.year<data.plan.era.from||item.year>data.plan.era.to)))
+      throw new Error("Compound search evidence unavailable");
+    show({...data,plan_mode:true,plan_scope_key:key,request});
+  }catch(error){
+    if(current())show({...loading,status:"request_failed"});
+  }finally{
+    if(state.searchController===controller){state.searchController=null;state.searchFullKey=null;}
+  }
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
+  const planned=activePlanIntent();
+  if(planned){showPlanResults(data.plan_mode?data:{},planned);return;}
   const curated=activeCuratedIntent();
   if(curated){showCuratedResults(data.curated_mode?data:{},curated);return;}
   const genre = activeGenreIntent();
@@ -2212,6 +2405,15 @@ function cancelSearch() {
 
 function scheduleSearchPreview() {
   const query = $("#searchInput").value.trim();
+  const planned=activePlanIntent(query);
+  if(planned){
+    const key=searchScopeKey(query);
+    state.searchPreviewTimer=window.setTimeout(()=>{
+      state.searchPreviewTimer=null;
+      if(state.view==="search"&&searchScopeKey()===key)void runPlanSearch(planned,{},true);
+    },550);
+    return;
+  }
   const curated=activeCuratedIntent(query);
   if(curated){
     const key=searchScopeKey(query);
@@ -2338,6 +2540,8 @@ async function readCatalogStream(path, options, onSnapshot) {
 }
 
 async function runSearch({previewOnly = false, autoExpand = false, automatic = false} = {}) {
+  const planned=activePlanIntent();
+  if(planned)return runPlanSearch(planned,{},automatic);
   const curated=activeCuratedIntent();
   if(curated)return runCuratedSearch(curated,"","",automatic);
   const genre=activeGenreIntent();

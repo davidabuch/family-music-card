@@ -28,11 +28,23 @@ from typing import Any
 from xml.etree import ElementTree
 
 try:
-    from standalone.context_search import interpret_context, rank_context, select_context_categories
+    from standalone.context_search import (
+        interpret_context,
+        interpret_plan,
+        plan_album_evidence,
+        rank_context,
+        select_context_categories,
+    )
     from standalone.search_engine import SearchCache, enhanced_search, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
-    from context_search import interpret_context, rank_context, select_context_categories
+    from context_search import (
+        interpret_context,
+        interpret_plan,
+        plan_album_evidence,
+        rank_context,
+        select_context_categories,
+    )
     from search_engine import SearchCache, enhanced_search, rank
     from temporary_groups import Observation, TemporaryGroups
 
@@ -66,7 +78,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.95"
+APP_VERSION = "0.2.96"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1872,6 +1884,196 @@ def search_discovery(uri: str, profile: str = "all", provider: str = "all",
     return result
 
 
+def _plan_native_item(raw: Any, source: str, kind: str) -> dict[str, Any] | None:
+    entry = _detail_item(raw, source, kind)
+    if not entry or not entry.get("name") or entry["search_availability"] == "reported_unavailable":
+        return None
+    ident = entry["uri"].split(f"/{kind}/", 1)[-1]
+    if raw.get("uri") not in (entry["uri"], _detail_uri(source.split("--")[0], kind, ident)):
+        return None
+    return entry
+
+
+def _plan_genre_labels(raw: dict[str, Any]) -> list[str]:
+    metadata = raw.get("metadata")
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("genres"), list):
+        return []
+    return [g.strip() for g in metadata["genres"][:30]
+            if isinstance(g, str) and 0 < len(g.strip()) <= 160]
+
+
+def _plan_related_albums(result: dict[str, Any], source: str, seed: str,
+                         profile: str, provider: str, deadline: float) -> None:
+    """Native seed relation, then bounded exact-source album listings."""
+    plan = result["plan"]
+    seed_source, kind, _ = _detail_route(seed, profile, provider)
+    if seed_source != source or kind != "artist":
+        raise ValueError("Seed must be an exact artist in the selected source")
+    discovery = search_discovery(seed, profile, provider)
+    result["selected"] = discovery["selected"]
+    result["relation_status"] = discovery["status"]
+    result["status"] = discovery["status"]
+    artists = discovery.get("artists", [])
+    result["artists"] = artists
+    result["limited"] = discovery["status"] == "limited" or len(artists) > 3
+    if not artists:
+        return
+    entries: dict[str, dict[str, Any]] = {}
+    era = plan["era"]
+    for artist in artists[:3]:
+        section = {"uri": artist["uri"], "name": artist["name"], "status": "skipped_budget",
+                   "scanned": 0, "count": 0, "unknown_year": 0, "outside_era": 0,
+                   "other_release": 0}
+        result["sections"].append(section)
+        if time.monotonic() >= deadline:
+            result["limited"] = True
+            continue
+        _, _, ident = _detail_route(artist["uri"], profile, provider)
+        try:
+            rows = client.command("music/artists/artist_albums", item_id=ident,
+                                  provider_instance_id_or_domain=source)
+            if not isinstance(rows, list):
+                raise MAError("Unexpected related artist album listing")
+            omitted = len(rows) > 100
+            candidates = []
+            seen: set[str] = set()
+            for raw in rows[:100]:
+                entry = _plan_native_item(raw, source, "album")
+                if not entry:
+                    omitted = True
+                    continue
+                if entry["uri"] in seen:
+                    continue
+                seen.add(entry["uri"])
+                entry["native_genres"] = _plan_genre_labels(raw)
+                candidates.append(entry)
+            section["scanned"] = len(candidates)
+            if era:
+                filtered = {"albums": candidates}
+                _filter_era_albums(filtered, (era["from"], era["to"]))
+                candidates = filtered["albums"]
+                for key in ("unknown_year", "outside_era", "other_release"):
+                    section[key] = filtered["era"][key]
+            for entry in candidates:
+                entry["plan_evidence"] = plan_album_evidence(
+                    plan, entry["native_genres"], entry.get("year"), related=True,
+                )
+                existing = entries.setdefault(entry["uri"], {**entry, "related_artists": []})
+                existing["related_artists"].append({"uri": artist["uri"], "name": artist["name"]})
+            section["count"] = len(candidates)
+            section["status"] = ("limited" if omitted else
+                                 "returned" if candidates else "empty_or_unconfirmed")
+            result["limited"] = result["limited"] or omitted
+        except (MAError, TimeoutError, ValueError, OSError):
+            section["status"] = "request_failed"
+            result["limited"] = True
+    ranked = sorted(entries.values(), key=lambda x: len(x["plan_evidence"]["matched"]),
+                    reverse=True)
+    result["unique_count"] = len(ranked)
+    result["items"] = ranked[:60]
+    result["limited"] = result["limited"] or len(ranked) > 60
+    if result["sections"] and all(s["status"] == "request_failed" for s in result["sections"]):
+        result["status"] = "request_failed"
+    else:
+        result["status"] = ("limited" if result["limited"] else
+                            "returned" if ranked else "empty_or_unconfirmed")
+
+
+def search_plan(query: str, profile: str = "all", provider: str = "all",
+                source: str = "", seed: str = "", library: bool = False,
+                genre_id: str = "") -> dict[str, Any]:
+    """Plan a compound request, executing only explicitly selected evidence paths."""
+    query = query.strip()
+    if not query or len(query) > 160:
+        raise ValueError("Compound search requires 1–160 characters")
+    if profile not in ("all", *FAVORITE_ACCOUNT_INSTANCES):
+        raise ValueError("Unknown search profile")
+    if provider not in ("all", "apple", "spotify"):
+        raise ValueError("Unknown search provider")
+    plan = interpret_plan(query)
+    domains = {"all": {"apple_music", "spotify"}, "apple": {"apple_music"},
+               "spotify": {"spotify"}}[provider]
+    sources = [{"id": instance, "label": _artist_source_label(instance),
+                "supported": instance.startswith("apple_music--")}
+               for owner, instances in FAVORITE_ACCOUNT_INSTANCES.items()
+               if profile in ("all", owner)
+               for instance in instances if instance.split("--")[0] in domains]
+    result: dict[str, Any] = {
+        "query": query, "plan": plan, "profile": profile, "provider": provider,
+        "status": "unsupported", "source": None, "sources": [], "seeds": [],
+        "selected": None, "artists": [], "sections": [], "items": [],
+        "limited": False, "unique_count": 0, "genre": None,
+        "library_supported": profile == provider == "all",
+    }
+    if plan["state"] != "structured":
+        return result
+    if plan["route"] == "library_genre_era":
+        if source or seed or (genre_id and not library):
+            raise ValueError("Shared library discovery does not accept an account or artist seed")
+        result["status"] = "choose_library" if result["library_supported"] else "scope_unsupported"
+        if not library or not result["library_supported"]:
+            return result
+        facet = next(f for f in plan["facets"] if f["kind"] == "genre")
+        era = plan["era"]
+        data = search_genre(facet["concept"], profile, provider, "albums", genre_id,
+                            f"{era['from']}-{era['to']}")
+        result["genre"] = data
+        result["status"] = data["status"]
+        result["limited"] = data["limited"]
+        for entry in data["items"]:
+            selected_name = data["selected"]["name"]
+            evidence = plan_album_evidence(plan, [selected_name], entry.get("year"), False)
+            for match in evidence["matched"]:
+                if match["kind"] == "genre":
+                    match["origin"] = "library_taxonomy"
+            result["items"].append({**entry, "plan_evidence": evidence})
+        result["unique_count"] = len(result["items"])
+        return result
+    if library or genre_id or (seed and not source):
+        raise ValueError("Related albums require an explicit artist source")
+    result["sources"] = sources
+    result["status"] = "choose_source" if sources else "scope_unsupported"
+    if not source:
+        return result
+    choice = next((s for s in sources if s["id"] == source), None)
+    if choice is None:
+        raise ValueError("Compound discovery source outside selected account or service")
+    result["source"] = choice
+    if not choice["supported"]:
+        result["status"] = "relation_unsupported"
+        return result
+    deadline = time.monotonic() + 10
+    if seed:
+        _plan_related_albums(result, source, seed, profile, provider, deadline)
+        return result
+    try:
+        # Global MA search suppresses library-mapped artist identities. Restore
+        # only explicitly available mappings for the selected native instance.
+        raw = client.command("music/search", search_query=plan["artist"], media_types=["artist"],
+                             limit=20, providers=["library", source])
+        if not isinstance(raw, dict) or not isinstance(raw.get("artists"), list):
+            raise MAError("Unexpected artist seed response")
+        rows = raw["artists"]
+        result["limited"] = len(rows) >= 20
+        seen = set()
+        for row in rows[:20]:
+            entry = _plan_native_item(row, source, "artist")
+            if (not entry and isinstance(row, dict)
+                    and str(row.get("uri", "")).startswith("library://artist/")
+                    and any(m.get("available") is True for m in _detail_mappings(row, source))):
+                entry = _detail_item(row, source, "artist")
+            if not entry or not entry.get("name"):
+                result["limited"] = True
+                continue
+            if entry["uri"] not in seen:
+                result["seeds"].append(entry)
+                seen.add(entry["uri"])
+        result["status"] = "choose_seed" if result["seeds"] else "empty_or_unconfirmed"
+    except (MAError, TimeoutError, ValueError, OSError):
+        result["status"] = "request_failed"
+    return result
+
+
 def search_v2(query: str, provider: str = "all", limit: int = 40,
               profile: str = "all", *, library_preview: bool = False) -> dict[str, Any]:
     """Restore MA's library-suppressed catalog matches without widening account scope."""
@@ -2343,7 +2545,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         is_search = urllib.parse.urlsplit(self.path).path in (
             "/api/search", "/api/search-stream", "/api/search-detail", "/api/search-discovery",
-            "/api/search-genre", "/api/search-curated"
+            "/api/search-genre", "/api/search-curated", "/api/search-plan"
         )
         if is_search and not SEARCH_REQUEST_SLOTS.acquire(timeout=0.25):
             self._send_json({"error": "Search is busy; try again shortly"},
@@ -2492,6 +2694,18 @@ class Handler(BaseHTTPRequestHandler):
                                                  query.get("provider", ["all"])[0],
                                                  query.get("source", [""])[0],
                                                  query.get("catalog", [""])[0]))
+                return
+            if path == "/api/search-plan":
+                query = self._query()
+                library = query.get("library", ["0"])[0]
+                if library not in ("0", "1"):
+                    raise ValueError("Invalid shared library discovery option")
+                self._send_json(search_plan(query.get("q", [""])[0],
+                                             query.get("profile", ["all"])[0],
+                                             query.get("provider", ["all"])[0],
+                                             query.get("source", [""])[0],
+                                             query.get("seed", [""])[0],
+                                             library == "1", query.get("genre", [""])[0]))
                 return
             if path == "/api/search-curated":
                 query = self._query()

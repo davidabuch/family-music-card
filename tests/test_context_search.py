@@ -116,3 +116,46 @@ def test_nonstructured_queries_do_not_rerank_or_claim_facets(query):
     entries = [{"name": "Other"}, {"name": "Jazz"}]
     rank_context(entries, interpret_context(query))
     assert entries == [{"name": "Other"}, {"name": "Jazz"}]
+
+@pytest.mark.parametrize(("query", "artist", "era", "route"), [
+    ("Mellow acoustic rock from the 1970s, similar to the Eagles",
+     "the Eagles", {"from": 1970, "to": 1979}, "related_albums"),
+    ("rock similar to Fleetwood Mac", "Fleetwood Mac", None, "related_albums"),
+    ("Find me calm jazz for dinner from 1960s, similar to Miles Davis",
+     "Miles Davis", {"from": 1960, "to": 1969}, "related_albums"),
+    ("discover: relaxing jazz from 1976", "", {"from": 1976, "to": 1976},
+     "library_genre_era"),
+    ("chill classic rock from the 1980s", "", {"from": 1980, "to": 1989},
+     "library_genre_era"),
+])
+def test_compound_planner_complete_grammar(query, artist, era, route):
+    plan = context_search.interpret_plan(query)
+    assert plan["state"] == "structured"
+    assert plan["artist"] == artist
+    assert plan["era"] == era
+    assert plan["route"] == route
+    assert any(f["kind"] == "genre" for f in plan["facets"])
+
+
+@pytest.mark.parametrize("query", [
+    "relaxing jazz for dinner", "rock albums from 1970s", "artists similar to Eagles",
+    "mellow rock from 1973s", "mellow rock from 1970s similar to",
+    "jazz from 1970s similar to Eagles without vocals",
+    "rock similar to Eagles or Fleetwood Mac", "rock similar to Eagles from 1970s",
+    "rock with strings from 1970s similar to Eagles", "only jazz similar to Miles Davis",
+    "mellow rock from 1970s similar to Eagles with acoustic guitars",
+])
+def test_compound_planner_refuses_ambiguous_or_simple_requests(query):
+    assert context_search.interpret_plan(query)["state"] == "unsupported"
+
+
+def test_compound_metadata_evidence_never_confuses_broad_genre_or_mood():
+    plan = context_search.interpret_plan("mellow acoustic rock from 1970s similar to Eagles")
+    data = context_search.plan_album_evidence(plan, ["Rock", "Music"], 1975, True)
+    assert [m["kind"] for m in data["matched"]] == ["era", "relation"]
+    assert [m["kind"] for m in data["missing"]] == ["genre", "mood"]
+    exact = context_search.plan_album_evidence(plan, ["Acoustic Rock"], 1977, True)
+    assert [m["kind"] for m in exact["matched"]] == ["genre", "era", "relation"]
+    assert exact["missing"] == [{"kind": "mood", "value": "mellow"}]
+    unknown = context_search.plan_album_evidence(plan, [], None, False)
+    assert not unknown["matched"] and len(unknown["missing"]) == 4

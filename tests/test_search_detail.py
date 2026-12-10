@@ -987,3 +987,141 @@ def test_wider_catalog_deadline_stops_new_reads(monkeypatch):
     assert [s["status"] for s in result["catalog"]["sections"]] == [
         "skipped_budget", "skipped_budget",
     ]
+
+PLAN_QUERY = "mellow acoustic rock from the 1970s, similar to Eagles"
+
+
+def test_compound_plan_no_reads_before_explicit_scope_and_unsupported_paths(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No catalog call authorized"))
+    data = server.search_plan(PLAN_QUERY, "david")
+    assert data["status"] == "choose_source"
+    assert not data["items"] and not data["seeds"]
+    assert {s["id"] for s in data["sources"]} == set(
+        server.FAVORITE_ACCOUNT_INSTANCES["david"]
+    )
+    spotify = next(s["id"] for s in data["sources"] if not s["supported"])
+    assert server.search_plan(PLAN_QUERY, "david", source=spotify)["status"] == (
+        "relation_unsupported"
+    )
+    with pytest.raises(ValueError):
+        server.search_plan(PLAN_QUERY, "david", source=ALEXIS)
+    with pytest.raises(ValueError):
+        server.search_plan(PLAN_QUERY, "david", seed=f"{APPLE}://artist/1")
+    with pytest.raises(ValueError):
+        server.search_plan(PLAN_QUERY, "david", source=APPLE, seed=f"{ALEXIS}://artist/1")
+    assert server.search_plan("no jazz similar to Miles Davis")["status"] == "unsupported"
+    assert server.search_plan("mellow rock from 1970s", "david")["status"] == (
+        "scope_unsupported"
+    )
+
+
+def test_compound_seed_preserves_available_exact_artist_mappings(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        return {"artists": [
+            item("artist", "10", APPLE, name="Eagles", uri="library://artist/7"),
+            item("artist", "11", APPLE, name="Other Eagles"),
+            item("artist", "12", ALEXIS, name="Eagles"),
+            item("artist", "13", APPLE, uri=f"{ALEXIS}://artist/13"),
+        ]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.search_plan(PLAN_QUERY, "david", "apple", source=APPLE)
+    assert result["status"] == "choose_seed"
+    assert [a["uri"] for a in result["seeds"]] == [
+        f"{APPLE}://artist/10", f"{APPLE}://artist/11",
+    ]
+    assert calls == [("music/search", {"search_query": "Eagles",
+                                      "media_types": ["artist"], "limit": 20,
+                                      "providers": ["library", APPLE]})]
+
+
+def test_compound_related_album_metadata_scope_filter_rank_and_provenance(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return item("artist", "10", APPLE, name="Eagles")
+        assert args["provider_instance_id_or_domain"] == APPLE
+        if name == "music/artists/similar_artists":
+            assert args["provider_filter"] == APPLE
+            return [item("artist", "20", APPLE, name="Related A"),
+                    item("artist", "21", APPLE, name="Related B"),
+                    item("artist", "22", APPLE, name="Related C"),
+                    item("artist", "23", APPLE, name="Related D"),
+                    item("artist", "24", ALEXIS, name="Foreign")]
+        assert name == "music/artists/artist_albums"
+        ident = args["item_id"]
+        if ident == "20":
+            return [item("album", "1", APPLE, name="Broad Rock", year=1975,
+                         album_type="album", metadata={"genres": ["Rock"]}),
+                    item("album", "2", APPLE, name="Outside", year=1980, album_type="album"),
+                    item("album", "3", APPLE, name="Unknown", album_type="album"),
+                    item("album", "4", APPLE, name="Single", year=1975, album_type="single"),
+                    item("album", "5", ALEXIS, name="Foreign", year=1975, album_type="album")]
+        if ident == "21":
+            return [item("album", "6", APPLE, name="Exact Genre", year=1977,
+                         album_type="album", metadata={"genres": ["Acoustic Rock"]}),
+                    item("album", "1", APPLE, name="Broad Rock", year=1975,
+                         album_type="album", metadata={"genres": ["Rock"]})]
+        if ident == "22":
+            raise server.MAError("temporary")
+        pytest.fail("Exceeded related artist bound")
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_plan(PLAN_QUERY, "david", "apple",
+                              source=APPLE, seed=f"{APPLE}://artist/10")
+    assert data["status"] == "limited" and len(data["artists"]) == 4
+    assert len(calls) == 5
+    assert [x["name"] for x in data["items"]] == ["Exact Genre", "Broad Rock"]
+    assert data["items"][0]["plan_evidence"]["missing"] == [
+        {"kind": "mood", "value": "mellow"},
+    ]
+    assert [m["kind"] for m in data["items"][1]["plan_evidence"]["matched"]] == [
+        "era", "relation",
+    ]
+    assert len(data["items"][1]["related_artists"]) == 2
+    assert data["sections"][0]["unknown_year"] == 1
+    assert data["sections"][0]["outside_era"] == 1
+    assert data["sections"][0]["other_release"] == 1
+    assert data["sections"][2]["status"] == "request_failed"
+
+
+def test_compound_library_genre_era_requires_selection_and_labels_taxonomy(monkeypatch):
+    calls = []
+
+    def genre(*args):
+        calls.append(args)
+        return {"status": "returned", "limited": False,
+                "selected": {"id": "7", "name": "Rock"}, "choices": [],
+                "items": [{"name": "Album", "uri": "library://album/42", "year": 1976}]}
+
+    monkeypatch.setattr(server, "search_genre", genre)
+    query = "mellow rock from 1970s"
+    assert server.search_plan(query)["status"] == "choose_library"
+    assert not calls
+    data = server.search_plan(query, library=True, genre_id="7")
+    assert calls == [("rock", "all", "all", "albums", "7", "1970-1979")]
+    evidence = data["items"][0]["plan_evidence"]
+    assert evidence["matched"][0]["origin"] == "library_taxonomy"
+    assert evidence["missing"] == [{"kind": "mood", "value": "mellow"}]
+    with pytest.raises(ValueError):
+        server.search_plan(query, source=APPLE)
+
+
+def test_compound_related_budget_stops_new_album_reads(monkeypatch):
+    monkeypatch.setattr(server, "search_discovery", lambda *a: {
+        "selected": {"uri": f"{APPLE}://artist/10"}, "status": "returned",
+        "artists": [{"uri": f"{APPLE}://artist/20", "name": "Related"}],
+    })
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No album read after deadline"))
+    result = {"plan": server.interpret_plan(PLAN_QUERY), "sections": [], "items": []}
+    server._plan_related_albums(result, APPLE, f"{APPLE}://artist/10",
+                                "david", "apple", 0)
+    assert result["status"] == "limited" and not result["items"]
+    assert result["sections"][0]["status"] == "skipped_budget"
