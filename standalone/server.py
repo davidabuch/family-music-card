@@ -64,7 +64,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.88"
+APP_VERSION = "0.2.89"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1151,17 +1151,59 @@ def _detail_item(raw: Any, source: str, kind: str,
     return normalized
 
 
+def _parse_album_era(era: str) -> tuple[int, int] | None:
+    if not era:
+        return None
+    match = re.fullmatch(r"(18[0-9]{2}|19[0-9]{2}|20[0-9]{2})-"
+                         r"(18[0-9]{2}|19[0-9]{2}|20[0-9]{2})", era)
+    if not match:
+        raise ValueError("Expected a release year or decade")
+    start, end = map(int, match.groups())
+    if start != end and (start % 10 or end != start + 9):
+        raise ValueError("Expected a release year or decade")
+    return start, end
+
+
+def _filter_era_albums(result: dict[str, Any], era: tuple[int, int]) -> None:
+    """Filter verified catalog entries by their reported album release year."""
+    start, end = era
+    entries = result["albums"]
+    matches = []
+    stats = {"from": start, "to": end, "scanned": len(entries), "unknown_year": 0,
+             "outside_era": 0, "other_release": 0, "matched": 0}
+    for entry in entries:
+        if (entry.get("album_type") not in ("album", "compilation", "live")
+                or str(entry.get("version", "")).strip().casefold() in ("single", "ep")):
+            stats["other_release"] += 1
+            continue
+        year = entry.get("year")
+        if type(year) is not int or not 1800 <= year <= 2099:
+            stats["unknown_year"] += 1
+        elif start <= year <= end:
+            matches.append(entry)
+        else:
+            stats["outside_era"] += 1
+    result["albums"] = matches
+    stats["matched"] = len(matches)
+    result["era"] = stats
+
+
 def search_detail(uri: str, profile: str = "all", provider: str = "all",
-                  source_hint: str = "", catalog: str = "") -> dict[str, Any]:
+                  source_hint: str = "", catalog: str = "",
+                  era: str = "") -> dict[str, Any]:
     """Read the selected item and its actual album, without sending queue commands."""
     source, kind, item_id = _detail_route(uri, profile, provider, source_hint)
+    era_range = _parse_album_era(era)
+    if era_range is not None and kind != "artist":
+        raise ValueError("Release-era browsing requires an artist")
     raw = client.command("music/item_by_uri", uri=_detail_uri(source, kind, item_id),
                          allow_update_metadata=False)
     selected = _detail_item(raw, source, kind, item_id)
     if not selected:
         raise MAError("Selected item could not be verified in this source")
     if kind == "artist":
-        return _artist_detail(raw, selected, source, item_id, profile, provider, catalog)
+        return _artist_detail(raw, selected, source, item_id, profile, provider, catalog,
+                              era_range)
     if catalog:
         raise ValueError("Catalog selection is only supported for artists")
     result: dict[str, Any] = {"selected": selected, "album": None, "tracks": [],
@@ -1265,7 +1307,7 @@ def search_detail(uri: str, profile: str = "all", provider: str = "all",
 
 def _artist_detail(raw: dict[str, Any], selected: dict[str, Any], source: str,
                    item_id: str, profile: str, provider: str,
-                   catalog: str) -> dict[str, Any]:
+                   catalog: str, era: tuple[int, int] | None = None) -> dict[str, Any]:
     """Browse native artist relations, never another name-based search."""
     anchor = _detail_uri(source, "artist", item_id)
     choices = [{
@@ -1289,6 +1331,11 @@ def _artist_detail(raw: dict[str, Any], selected: dict[str, Any], source: str,
                 continue
             choices.append({"uri": uri, "source": instance,
                             "label": _artist_source_label(instance)})
+    if era is not None and source == "library" and len(choices) > 1 and not catalog:
+        return {"selected": selected, "catalog": None, "catalog_choices": choices,
+                "albums": [], "top_tracks": [], "section_states": {},
+                "era": {"from": era[0], "to": era[1], "choose_source": True},
+                "catalog_completeness_unverified": True}
     # Everyone may browse an explicitly mapped catalog rather than being
     # trapped in a two-album saved library. Keep the selected source visible.
     chosen = catalog or (choices[1]["uri"] if source == "library" and len(choices) > 1
@@ -1308,6 +1355,8 @@ def _artist_detail(raw: dict[str, Any], selected: dict[str, Any], source: str,
         ("top_tracks", "track", "artist_tracks" if listing_source == "library"
          else "top_tracks", 50),
     )
+    if era is not None:
+        listings = listings[:1]
     for key, kind, command, limit in listings:
         try:
             items = client.command(
@@ -1336,6 +1385,8 @@ def _artist_detail(raw: dict[str, Any], selected: dict[str, Any], source: str,
             )
         except (MAError, TimeoutError, ValueError, OSError):
             result["section_states"][key] = "request_failed"
+    if era is not None:
+        _filter_era_albums(result, era)
     return result
 
 
@@ -2053,7 +2104,8 @@ class Handler(BaseHTTPRequestHandler):
                                               query.get("profile", ["all"])[0],
                                               query.get("provider", ["all"])[0],
                                               query.get("source", [""])[0],
-                                              query.get("catalog", [""])[0]))
+                                              query.get("catalog", [""])[0],
+                                              query.get("era", [""])[0]))
                 return
             if path == "/api/search-stream":
                 self._serve_search_stream()
