@@ -1874,7 +1874,7 @@ function showCuratedResults(data,intent) {
     title+'</h3><div class="artist-sources">'+group.map(entry=>'<button type="button" class="artist-source'+
     (entry.id===selected?.id?' active':'')+'" data-curated-category="'+categories.indexOf(entry)+
     '" aria-pressed="'+String(entry.id===selected?.id)+'">'+escapeHtml(entry.name)+
-    (structured?contextEvidenceMarkup(entry):"")+'</button>').join("")+
+    (structured&&entry.context_evidence?.matched?.length?contextEvidenceMarkup(entry):"")+'</button>').join("")+
     '</div></section>':"";
   const matches=entry=>!unsupported && (structured
     ? (entry.context_evidence?.matched?.length||0)>0
