@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.86";
+const APP_VERSION = "0.2.87";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1312,25 +1312,30 @@ function renderSearchDetail() {
 
 function renderDiscoveryMarkup(context) {
   const discovery = context.discovery;
-  if (!discovery) return '<div class="artist-listing"><button type="button" class="artist-source" id="discoverSongs">Similar songs</button></div>';
+  const isArtist = context.kind === "artists";
+  const label = isArtist ? "Similar artists" : "Similar songs";
+  const noun = isArtist ? "artist" : "song";
+  const key = isArtist ? "artists" : "tracks";
+  if (!discovery) return '<div class="artist-listing"><button type="button" class="artist-source" id="discoverSongs">' + label + '</button></div>';
   const data = discovery.data;
   const choices = data?.catalog_choices || discovery.choices || [];
   const selected = data?.catalog?.uri || discovery.catalog;
   const sources = choices.map((choice,i) => '<button type="button" class="artist-source' +
     (choice.uri === selected ? ' active' : '') + '" data-discovery-source="' + i +
     '" aria-pressed="' + String(choice.uri === selected) + '">' + escapeHtml(choice.label) + '</button>').join("");
-  const notes = {choose_source:"Choose a linked music source.",no_verified_source:"No verified source for this song.",
-    empty_or_unconfirmed:"No similar songs returned; availability is unconfirmed.",
+  const notes = {choose_source:"Choose a linked music source.",no_verified_source:"No verified source for this " + noun + ".",
+    empty_or_unconfirmed:"No " + label.toLowerCase() + " returned; availability is unconfirmed.",
     limited:"Some entries could not be verified or the limit was reached.",
-    request_failed:"Similar songs unavailable. Try again later."};
-  const note = discovery.loading ? "Finding similar songs…" : discovery.error || notes[data?.status] || "";
-  return '<section class="artist-listing" aria-label="Similar songs"><h3>Similar songs</h3>' +
+    request_failed:label + " unavailable. Try again later.",
+    unsupported:"This music service does not provide " + label.toLowerCase() + " through Music Assistant."};
+  const note = discovery.loading ? "Finding " + label.toLowerCase() + "…" : discovery.error || notes[data?.status] || "";
+  return '<section class="artist-listing" data-discovery-list aria-label="' + label + '"><h3>' + label + '</h3>' +
     (sources ? '<div class="artist-sources">' + sources + '</div>' : '') +
     (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') +
-    (data?.tracks?.length ? '<p class="detail-notice">Recommendations returned for this recording.</p>' +
-      searchSection("Similar songs (" + data.tracks.length + ")","tracks",data.tracks,true) : '') +
+    (data?.[key]?.length ? '<p class="detail-notice">Recommendations returned for this ' + noun + '.</p>' +
+      searchSection(label + " (" + data[key].length + ")",key,data[key],true) : '') +
     (!discovery.loading && (discovery.error || data?.status === "request_failed")
-      ? '<button type="button" class="artist-source" id="discoverSongs">Retry similar songs</button>' : '') + '</section>';
+      ? '<button type="button" class="artist-source" id="discoverSongs">Retry ' + label.toLowerCase() + '</button>' : '') + '</section>';
 }
 
 function wireDiscovery(body,context) {
@@ -1343,17 +1348,18 @@ function wireDiscovery(body,context) {
     if (!choice || discovery?.loading || choice.uri === discovery?.data?.catalog?.uri) return;
     void loadDiscovery(context,choice.uri);
   }));
-  const tracks = discovery?.data?.tracks || [];
-  const section = body.querySelector('section[aria-label="Similar songs"] [data-search-kind]');
-  if (section && tracks.length) wirePlayable(section,[tracks],null,media=>{
+  const key = context.kind === "artists" ? "artists" : "tracks";
+  const items = discovery?.data?.[key] || [];
+  const section = body.querySelector('[data-discovery-list] [data-search-kind]');
+  if (section && items.length) wirePlayable(section,[items],null,media=>{
     if (state.searchDetail !== context || searchScopeKey() !== context.key) return;
-    return openSearchDetail(media,"tracks",{parent:context});
+    return openSearchDetail(media,key,{parent:context});
   });
 }
 
 async function loadDiscovery(context,catalog) {
   if (state.searchDetail !== context || context.discovery?.loading ||
-      searchScopeKey() !== context.key || context.kind !== "tracks" || !context.data?.selected?.uri) return;
+      searchScopeKey() !== context.key || !["artists","tracks"].includes(context.kind) || !context.data?.selected?.uri) return;
   state.searchDetailController?.abort();
   const controller = new AbortController();
   state.searchDetailController = controller;
@@ -1366,7 +1372,11 @@ async function loadDiscovery(context,catalog) {
   };
   rerender();
   try {
-    const params = new URLSearchParams({uri:context.data.selected.uri,profile:context.profile,
+    // Artist browsing may select a linked native source. Discovery follows
+    // that visible selection, not the original shared-library anchor.
+    const uri = context.kind === "artists" ? context.data.catalog?.uri || context.data.selected.uri
+      : context.data.selected.uri;
+    const params = new URLSearchParams({uri,profile:context.profile,
       provider:context.provider,source:detailSourceHint(context.data.selected),catalog});
     const data = await api("/api/search-discovery?" + params,{signal:controller.signal});
     if (state.searchDetail !== context || controller.signal.aborted || searchScopeKey() !== context.key) return;
@@ -1447,7 +1457,9 @@ function renderArtistDetail(context) {
     (data ? '<p class="detail-notice">Catalog entries returned by this source; completeness is not guaranteed. Different editions remain separate.</p>' : '') +
     (error ? '<p class="detail-notice">' + escapeHtml(error) + '</p>'
       : !data ? '<div class="empty">Loading artist catalog…</div>' : sections.join("")) +
+    (data && state.searchEngine === "2" ? renderDiscoveryMarkup(context) : "") +
     (retry ? '<button type="button" id="retrySearchDetail">Retry catalog</button>' : '');
+  wireDiscovery(body,context);
   body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>
     void openSearchDetail(item,"artists",{catalog:chosen,replace:true,choices}));
   body.querySelectorAll("[data-artist-source]").forEach(button=>button.addEventListener("click",()=>{
@@ -1455,7 +1467,7 @@ function renderArtistDetail(context) {
     if (state.searchDetail !== context || !choice || choice.uri === chosen) return;
     void openSearchDetail(item,"artists",{catalog:choice.uri,replace:true,choices});
   }));
-  body.querySelectorAll("[data-search-kind]").forEach((section,index)=>{
+  [...body.querySelectorAll("[data-search-kind]")].filter(section=>!section.closest("[data-discovery-list]")).forEach((section,index)=>{
     const {kind,items} = groups[index];
     wirePlayable(section,[items],null,media=>{
       if (state.searchDetail !== context || searchScopeKey() !== context.key) return;
@@ -1469,6 +1481,9 @@ async function openSearchDetail(item, kind, options = {}) {
   state.searchDetailController?.abort();
   const controller = new AbortController();
   const previous = state.searchDetail;
+  // A child navigation aborts the parent's pending discovery. On Back
+  // the parent must offer the action again instead of loading forever.
+  if (previous?.discovery?.loading) previous.discovery = null;
   const context = {item,kind,profile:state.searchProfile,epoch:state.searchPreferenceEpoch,
     provider:state.provider,key:searchScopeKey(),data:null,error:null,
     parent:options.parent || (options.replace ? previous?.parent : null),
