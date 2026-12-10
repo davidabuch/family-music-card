@@ -24,3 +24,12 @@ returned Eagles artist, two albums and two tracks; library+David Apple search
 restored the artist. These are demonstrated retrieval defects, independent of the
 historical PWA blank-screen report. First CI failed test discovery; repair
 1b1e4dda82d56b3b0543820ade40ca76d720fdf9 passed workflow 48473640259.
+
+## Foundation CI and native URI resolution
+Candidate b16f6b8aecfce322fc08febd5adb1fe0762b771d passed all checks in workflow
+48474157321 (including scoped library restoration regressions). Direct read-only MA
+item_by_uri resolved the David Spotify instance's Eagles artist and Hotel California
+track and David Apple album to the corresponding library records. MA may normalize
+native instance URIs to library objects; this verifies resolution, not account-specific
+stream routing or physical playback. Version 0.2.72 is the proposed standalone
+commissioning build. Existing HA custom integration version is unchanged.
