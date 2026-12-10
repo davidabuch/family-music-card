@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.92";
+const APP_VERSION = "0.2.93";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1092,14 +1092,14 @@ function parseCuratedIntent(query) {
   if (explicit) return explicit[1].length<=80?{seed:explicit[1].trim(),mode:"context"}:null;
   // Recognize a narrow contextual request, not arbitrary title phrases.
   // Actual category/station names are returned by the provider, not guessed.
-  const mood="(?:relaxing|relaxed|calm|upbeat|energetic|chill|sleepy|romantic|peaceful)";
+  const mood="(?:relaxing|relaxed|calm|calming|upbeat|energetic|chill|chilled|mellow|soothing|sleepy|dreamy|romantic|peaceful|easy listening|high energy|lively|feel good)";
   const occasion="(?:dinner|a party|party|bedtime|sleep|studying|study|working out|workout|focus|cooking|relaxing|a road trip|road trip)";
   const context=new RegExp("^(.*?)\\s+(?:appropriate\\s+)?for\\s+"+occasion+"$","i").exec(text);
   const prefix=context?context[1]:text;
   const modifier=new RegExp("^"+mood+"\\s+","i");
-  const style=prefix.replace(modifier,"").toLowerCase().replace(/\s+music$/,"");
+  const style=prefix.replace(modifier,"").toLowerCase().replace(/\s+music$/,"").replace(/-+/g," ");
   if (text.length<=80 && (context || modifier.test(prefix)) &&
-      (style==="music" || GENRE_INTENT_NAMES.has(style)))
+      (style==="music" || style==="acoustic rock" || GENRE_INTENT_NAMES.has(style)))
     return {seed:text,mode:"context"};
   return null;
 }
@@ -1149,6 +1149,18 @@ function searchSourceLabel(item) {
   return [label, album, searchAvailabilityLabel(item)].filter(Boolean).join(" · ");
 }
 
+function contextEvidenceMarkup(entry) {
+  const evidence=entry?.context_evidence;
+  if (!evidence || !Array.isArray(evidence.matched) || !Array.isArray(evidence.missing)) return "";
+  const parts=evidence.matched.map(m=>String(m.value)+" ("+
+    (m.origin==="category"?"category name":"title")+
+    (m.match==="alias"?": "+String(m.phrase):"")+")");
+  const missing=evidence.missing.map(m=>String(m.value));
+  return '<div class="search-edition context-evidence">'+escapeHtml(
+    (parts.length?"Evidence: "+parts.join(" · "):"No matching facet evidence")+
+    (missing.length?". Unconfirmed: "+missing.join(", "):""))+'</div>';
+}
+
 function searchItemMarkup(item, row = false, showSource = false) {
   const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
   const edition = [item.version,item.year].filter(Boolean).join(" · ");
@@ -1158,7 +1170,8 @@ function searchItemMarkup(item, row = false, showSource = false) {
   const availability = status ? '<div class="search-edition">' +
     escapeHtml(status) + '</div>' : "";
   const sourceLabel = showSource ? '<div class="search-edition">' + escapeHtml(searchSourceLabel(item)) + '</div>' : "";
-  if (!sources.length && !version && !availability && !sourceLabel) return itemMarkup(item, row);
+  const contextEvidence=contextEvidenceMarkup(item);
+  if (!sources.length && !version && !availability && !sourceLabel && !contextEvidence) return itemMarkup(item, row);
   const options = sources.length > 1
     ? '<details class="search-sources"><summary>' + sources.length +
       ' matching sources</summary>' + sources.map((source) =>
@@ -1167,7 +1180,7 @@ function searchItemMarkup(item, row = false, showSource = false) {
         '</button>').join("") + '</details>'
     : "";
   return '<div class="search-result">' + itemMarkup(item, row) + version +
-    availability + sourceLabel + options + '</div>';
+    availability + sourceLabel + contextEvidence + options + '</div>';
 }
 
 function searchSection(title, kind, items, row = false, total = 0, showSource = false) {
@@ -1842,6 +1855,9 @@ function showCuratedResults(data,intent) {
   const review=items.find(item=>item.uri===data.review_uri);
   const active=()=>state.searchResults===data && searchScopeKey()===key && state.view==="search";
   const label=source?.kind==="stations"?"station":"playlist";
+  const semantic=data.semantic;
+  const structured=semantic?.state==="structured" && Array.isArray(semantic.facets) && semantic.facets.length>0;
+  const unsupported=semantic?.state==="unsupported";
   const notes={
     loading:"Loading provider discovery…",
     choose_source:"Choose a music service and account. No other account will be queried.",
@@ -1857,31 +1873,42 @@ function showCuratedResults(data,intent) {
   const categoryGroup=(title,group)=>group.length?'<section class="artist-listing"><h3>'+
     title+'</h3><div class="artist-sources">'+group.map(entry=>'<button type="button" class="artist-source'+
     (entry.id===selected?.id?' active':'')+'" data-curated-category="'+categories.indexOf(entry)+
-    '" aria-pressed="'+String(entry.id===selected?.id)+'">'+escapeHtml(entry.name)+'</button>').join("")+
+    '" aria-pressed="'+String(entry.id===selected?.id)+'">'+escapeHtml(entry.name)+
+    (structured?contextEvidenceMarkup(entry):"")+'</button>').join("")+
     '</div></section>':"";
-  const matches=entry=>Array.isArray(entry.matched_terms)&&entry.matched_terms.length>0;
+  const matches=entry=>!unsupported && (structured
+    ? (entry.context_evidence?.matched?.length||0)>0
+    : Array.isArray(entry.matched_terms)&&entry.matched_terms.length>0);
+  const complete=entry=>structured && matches(entry) && entry.context_evidence?.missing?.length===0;
   const matchedCategories=categories.filter(matches);
   const matchedItems=items.filter(matches);
+  const fullItems=matchedItems.filter(complete);
+  const partialItems=matchedItems.filter(item=>!complete(item));
   const browseCategories=categories.filter(entry=>!matches(entry));
   const browseItems=items.filter(entry=>!matches(entry));
   const noNameMatch=intent.seed && (categories.length||items.length) &&
     !matchedCategories.length && !matchedItems.length;
   body.innerHTML='<div class="relation-intent curated-intent"><strong>Explore curated music</strong><p>'+
     escapeHtml(intent.seed|| (intent.mode==="stations"?"Recommended stations":"Genres & moods"))+
-    ' · Provider categories, playlists and personal stations. Name matches are not verified mood, audio or genre classifications.</p>'+
+    ' · Provider categories, playlists and personal stations. Name evidence is not verified mood, audio or genre classification.</p>'+
+    (structured?'<p class="context-facets">Request: '+escapeHtml(semantic.facets.map(f=>f.kind+": "+f.value).join(" · "))+
+      '</p><p>Ranked by distinct request facets, then title evidence. Unconfirmed facets remain visible.</p>':"")+
+    (unsupported?'<p>Exclusions or strict constraints are not supported. Results below are browse choices only; use literal search to search the original text.</p>':"")+
+    (semantic?.state==="name_only"?'<p>Full request not interpreted; only literal name-word matches are shown.</p>':"")+
     '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>'+
     (sourceButtons?'<div class="artist-sources" aria-label="Discovery sources">'+sourceButtons+'</div>':"")+
     (source?.kind==="stations"?'<p class="detail-notice">Personal stations returned for '+escapeHtml(source.label)+
       '; not a general mood catalog.</p>':"")+
     (notes[data.status]?'<p class="detail-notice">'+escapeHtml(notes[data.status])+'</p>':"")+
     (data.limited&&data.status!=="limited"?'<p class="detail-notice">Some entries were omitted or the limit was reached.</p>':"")+
-    (noNameMatch?'<p class="detail-notice">No name matches for this request. Other provider choices are shown for browsing, not as mood recommendations.</p>':"")+
+    (noNameMatch&&!unsupported?'<p class="detail-notice">No matching name evidence for this request. Other provider choices are shown for browsing, not as mood recommendations.</p>':"")+
     (review?'<div class="relation-intent curated-review"><strong>'+escapeHtml(review.name)+
       '</strong><p>'+escapeHtml(source?.label||"")+' · Selected '+label+
-      '. Playback is a separate action.</p><button type="button" class="artist-source" id="playCurated">Play '+label+'</button></div>':"")+
-    categoryGroup("Categories matching request words",matchedCategories)+
+      '. Playback is a separate action.</p>'+contextEvidenceMarkup(review)+'<button type="button" class="artist-source" id="playCurated">Play '+label+'</button></div>':"")+
+    categoryGroup(structured?"Categories with facet evidence":"Categories matching request words",matchedCategories)+
     categoryGroup(intent.seed?"Other native categories":"Native categories",browseCategories)+
-    (matchedItems.length?searchSection("Names matching request words","playlists",matchedItems,true,0,true):"")+
+    (fullItems.length?searchSection("Name evidence for every facet","playlists",fullItems,true,0,true):"")+
+    (partialItems.length?searchSection(structured?"Partial facet evidence":"Names matching request words","playlists",partialItems,true,0,true):"")+
     (browseItems.length?searchSection(intent.seed?"Other provider "+label+"s":"Provider "+label+"s","playlists",browseItems,true,0,true):"")+
     (data.status==="request_failed"?'<button type="button" class="artist-source" id="curatedRetry">Retry discovery</button>':"");
   body.querySelector("#literalSearch")?.addEventListener("click",()=>{
