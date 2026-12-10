@@ -53,3 +53,9 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
 - Independent 150-case deterministic suite: 95 relevance, 20 identity,
   15 availability-evidence, 20 resilience. Cold latency, provider failure
   attribution and actual device/playback behavior are separate live gates.
+
+- Mobile keyboard: at narrow phone widths, collapse secondary controls while
+  typing, fit search to visual viewport, expose first preview above keyboard,
+  allow independent result scrolling, retain all filters/settings, and dismiss
+  keyboard on explicit submission. Verify WebKit simulated geometry and actual
+  iPhone PWA separately; neither substitutes for physical playback verification.

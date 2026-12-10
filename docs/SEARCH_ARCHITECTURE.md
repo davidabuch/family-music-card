@@ -107,3 +107,12 @@ unknown, then unavailable as primary; retain every source URI. No automatic
 removal, playback retry, extra provider request or persistent blacklist. Actual
 provider failures may be hidden by the upstream global search API; do not infer
 permanent catalog removal from temporary transport failures or empty search.
+
+## Mobile search layout
+A compact combined search/back/voice/submit row and collapsed native Filters
+disclosure precede results. Filter choices remain visible as a summary; advanced
+settings are nested. Focusing or editing text closes the panel, while explicit
+submission blurs the input. The mobile search view uses the unzoomed visualViewport
+height/top and an independent scrolling results region; resize/scroll events update
+geometry. No forced zoom or global keyboard manipulation. Desktop retains normal
+flow. Library previews use compact rows. Reset is not a service selector.

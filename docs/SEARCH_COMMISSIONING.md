@@ -175,3 +175,17 @@ page do not agree with the saved mapping. Do not mark it permanently removed
 based on the mapping or an empty query. New evidence labels preserve item and
 source identities; no extra upstream probe or playback stimulus. Independent
 55-case acceptance tranche added; final CI and live tests pending.
+
+## 0.2.80 release gate
+PR #131 merged ef5453977c0f90f0edf0bcc064f943fc3e016e0f; tested tree
+4f5fabef55c2cd3834f8da6a31146ef21c640dd8 matched, CI 48485664823 green.
+149/150 deterministic cases passed, all category gates met; 260 pytest tests,
+16 subtests passed. Deployment deferred during active Oliver/Alexis playback.
+
+## 0.2.81 mobile commissioning candidate
+User iPhone screenshot showed filter rows and advanced settings occupying the
+available space above the keyboard and obscuring functioning library previews.
+Reorganized controls into compact header and collapsed filters, nested settings,
+visual viewport fit and independent scrolling results. Corrected reset button
+provider selector collision. WebKit simulated reduced-viewport and frontend
+regressions added. CI, actual iPhone confirmation and live deployment pending.

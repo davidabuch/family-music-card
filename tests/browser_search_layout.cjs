@@ -1,0 +1,102 @@
+// Actual WebKit layout against a simulated keyboard-reduced visual viewport.
+// No real music service, production credentials, speaker or native keyboard.
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const http = require("node:http");
+const {webkit} = require("playwright");
+
+const web = path.resolve(__dirname, "../standalone/web");
+const types = {".html":"text/html",".js":"text/javascript",".css":"text/css",
+  ".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png"};
+const artist = {uri:"library://artist/1", name:"Eagles", media_type:"artist"};
+const tracks = Array.from({length:8}, (_,i)=>({
+  uri:"library://track/"+i, name:"Track "+(i+1), media_type:"track",
+  artists:[artist], search_availability:"unknown"
+}));
+const album = {uri:"library://album/1",name:"Hotel California",media_type:"album",artists:[artist]};
+
+test("WebKit search results remain visible and scrollable above reduced viewport", async () => {
+  const server = http.createServer((req,res)=>{
+    const file = path.resolve(web, "." + new URL(req.url,"http://localhost").pathname);
+    const target = file === web ? path.join(web,"index.html") : file;
+    if (!target.startsWith(web+path.sep) || !fs.existsSync(target) ||
+        !fs.statSync(target).isFile()) {res.writeHead(404).end();return;}
+    res.setHeader("Content-Type",types[path.extname(target)] || "application/octet-stream");
+    fs.createReadStream(target).pipe(res);
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  let browser;
+  try {
+    browser=await webkit.launch();
+    for (const [width,height,keyboardHeight] of [[390,844,400],[320,667,280]]) {
+      const context=await browser.newContext({viewport:{width,height},isMobile:true,hasTouch:true,
+        deviceScaleFactor:2,serviceWorkers:"block"});
+      try {
+        const page=await context.newPage();
+        await page.addInitScript(()=>{
+          const viewport=new EventTarget();
+          Object.assign(viewport,{height:window.innerHeight,offsetTop:0,scale:1});
+          Object.defineProperty(window,"visualViewport",{configurable:true,value:viewport});
+          window.testViewport=viewport;
+        });
+        await page.route("**/api/**",async route=>{
+          const url=new URL(route.request().url());
+          let json={};
+          if(url.pathname==="/api/info")json={frontend:"standalone",version:"test"};
+          if(url.pathname==="/api/state")json={players:[],queues:[]};
+          if(url.pathname==="/api/search")json={
+            artists:[artist],albums:[album],tracks,playlists:[],radio:[],
+            top_result:{kind:"artists",item:artist},
+            search_meta:{stage:url.searchParams.get("stage")||"full",status:"results"}
+          };
+          await route.fulfill({json});
+        });
+        await page.goto("http://127.0.0.1:"+server.address().port+"/");
+        await page.locator("#openSearch").click();
+        assert.equal(await page.locator("#searchOptions").evaluate(el=>el.open),false);
+        await page.locator("#searchOptions > summary").click();
+        assert.equal(await page.locator("#searchOptions").evaluate(el=>el.open),true);
+        await page.locator("#searchInput").fill("Eag");
+        await page.evaluate(h=>{
+          window.testViewport.height=h;
+          window.testViewport.dispatchEvent(new Event("resize"));
+        },keyboardHeight);
+        await page.locator("#searchBody .recent-item").first().waitFor({state:"visible"});
+        assert.equal(await page.locator("#searchOptions").evaluate(el=>el.open),false);
+        const bounds=await page.locator("#searchView").boundingBox();
+        const first=await page.locator("#searchBody .recent-item").first().boundingBox();
+        const bar=await page.locator("#searchButton").boundingBox();
+        assert.ok(bounds.y+bounds.height<=keyboardHeight+2,JSON.stringify(bounds));
+        assert.ok(first.y+first.height<=keyboardHeight+2,JSON.stringify(first));
+        assert.ok(bar.x+bar.width<=width+1,JSON.stringify(bar));
+        const scroll=await page.locator("#searchScroll").evaluate(el=>{
+          const overflow=el.scrollHeight>el.clientHeight;
+          el.scrollTop=el.scrollHeight;
+          return {overflow,top:el.scrollTop};
+        });
+        assert.ok(scroll.overflow && scroll.top>0,"results must scroll independently");
+        await page.locator("#searchInput").press("Enter");
+        await page.waitForFunction(()=>document.activeElement?.id!=="searchInput");
+        await page.evaluate(h=>{
+          window.testViewport.height=h;
+          window.testViewport.dispatchEvent(new Event("resize"));
+        },height);
+        await page.locator("#searchOptions > summary").click();
+        await page.locator('[data-search-profile="david"]').click();
+        await page.locator('[data-provider="spotify"]').click();
+        await page.locator('[data-type="songs"]').click();
+        assert.equal(await page.locator("#searchScope").textContent(),"David · Spotify · Songs");
+        await page.locator(".search-advanced > summary").click();
+        assert.equal(await page.locator("#classicSearch").isVisible(),true);
+        assert.equal(await page.locator("#personalizeSearch").isVisible(),true);
+        await page.locator("#searchView .search-back").click();
+        assert.equal(await page.locator("html").evaluate(el=>el.classList.contains("search-view-active")),false);
+      } finally {await context.close();}
+    }
+  } finally {
+    if(browser)await browser.close();
+    await new Promise(resolve=>server.close(resolve));
+  }
+});

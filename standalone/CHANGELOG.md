@@ -1,3 +1,13 @@
+## 0.2.81 — Compact mobile search
+
+- Collapse family profile, service and type filters into one summary row;
+  move classic search and personalization controls into Search settings.
+- Keep typing previews visible and independently scrollable within the
+  visual viewport above the iPhone keyboard. Use compact preview rows.
+- Explicit Search/Enter dismisses the keyboard; typing does not.
+- Keep preference reset separate from music service selection.
+- Add WebKit viewport geometry and keyboard lifecycle regression tests.
+
 ## 0.2.80 — Availability evidence and acceptance benchmark
 
 - Distinguish provider-reported availability, reported unavailability and
