@@ -152,3 +152,10 @@ HA OBSERVED; opt-in UI, actual selection recording and device-local preference
 behavior CODE TESTED/CI GREEN, not physically commissioned. No music played or
 preference data collected. Full cold catalog latency and profile-specific catalog
 completeness remain unresolved. The full 150-case acceptance benchmark is pending.
+
+## 0.2.79 benchmark-driven candidate
+PR #130 synthetic 95-case relevance benchmark: baseline failed aliases 17/20
+and combined 21/25. Generic alias/phrase changes produced 25/25 exact, 20/20
+aliases, 24/25 typos, 25/25 combined (CI 48484274626 Python passed; Ruff
+fixture-line failure repaired). Proposed release 0.2.79; final CI and HA
+verification pending. No production promotion of failing candidate.

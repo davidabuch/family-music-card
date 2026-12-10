@@ -23,3 +23,11 @@ not captured by the initial quiet pytest run). Aliases 17/20 and combined
 21/25 failed. Missing aliases: ampersand spoken as 'and', and Led Zeppelin
 IV/4. Combined misses: embedded article, compact AC/DC, and connector aliases.
 Initial fixture expectations retained; corrective ranker changes under test.
+
+## Corrected run 48484274626
+Exact 25/25, aliases 20/20, typos 24/25, combined 25/25. All four numerical
+gates passed; 94/95 total. Remaining miss: Aba -> ABBA (short-query safeguard
+retained; no arbitrary special case). Python suite 205 passed, 16 subtests
+passed. Hosted validation failed only Ruff E501 on a fixture line, corrected
+for proposed 0.2.79 release. Final CI and live checks pending. The 55 remaining
+benchmark cases and external-provider/device gates are still outstanding.

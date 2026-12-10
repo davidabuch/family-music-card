@@ -1,3 +1,11 @@
+## 0.2.79 — Acceptance-driven relevance corrections
+
+- Match spoken "and" against ampersand-style names, compare terminal Roman
+  and decimal numerals, and match full artist/title phrases in either order.
+- Retain exact spelling priority and avoid rewriting playback identity.
+- Independent synthetic 95-case relevance benchmark with explicit thresholds.
+- Do not aggressively autocorrect short queries.
+
 ## 0.2.78 — Optional local search personalization
 
 - Named profiles may opt into device-local search selection preferences.

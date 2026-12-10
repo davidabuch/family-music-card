@@ -90,3 +90,8 @@ Tie-break only contiguous equal-relevance track/album runs with score >=75;
 server Top Result is pinned, all URIs and recording groups unchanged. Everyone
 and classic search are excluded. A later cross-device/history feature requires
 authoritative individual identity and explicit design.
+
+Alias comparison adds internal conjunction equivalence and terminal Roman/decimal
+suffix equivalence (II–XX), below exact equality. Combined artist/title matching
+compares full phrases in both orders in addition to existing reordered terms.
+Identity, provider requests and playback URIs are not rewritten by alias scoring.
