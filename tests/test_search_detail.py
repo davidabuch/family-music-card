@@ -340,3 +340,58 @@ def test_discovery_bounded_and_failure_isolated(monkeypatch, outcome, status):
     data = server.search_discovery(f"{APPLE}://track/seed", "david")
     assert data["status"] == status
     assert len(data["tracks"]) <= 25
+
+def test_similar_artists_exact_scope_and_provider_filter(monkeypatch):
+    seed = item("artist", "seed")
+    related = item("artist", "other", name="Related")
+    wrong = item("artist", "wrong", ALEXIS)
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return seed
+        assert name == "music/artists/similar_artists"
+        return [seed, related, wrong, related]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{APPLE}://artist/seed", "david", "apple")
+    assert [a["uri"] for a in data["artists"]] == [f"{APPLE}://artist/other"]
+    assert data["status"] == "limited"
+    assert calls[-1] == ("music/artists/similar_artists", {
+        "item_id": "seed", "provider_instance_id_or_domain": APPLE,
+        "provider_filter": APPLE, "limit": 25,
+    })
+
+
+def test_spotify_related_artists_does_not_fallback(monkeypatch):
+    calls = []
+
+    def command(name, **args):
+        calls.append(name)
+        return item("artist", "seed", SPOTIFY)
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{SPOTIFY}://artist/seed", "all", "spotify")
+    assert data["status"] == "unsupported"
+    assert not data["artists"]
+    assert calls == ["music/item_by_uri"]
+
+
+def test_saved_artist_discovery_requires_linked_source(monkeypatch):
+    seed = item("artist", "seed")
+    seed["uri"] = "library://artist/40"
+
+    def command(name, **args):
+        if name == "music/item_by_uri":
+            return seed
+        return [item("artist", "other")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery("library://artist/40")
+    assert data["status"] == "choose_source" and not data["artists"]
+    with pytest.raises(ValueError):
+        server.search_discovery("library://artist/40", catalog=f"{APPLE}://artist/unlinked")
+    data = server.search_discovery("library://artist/40", catalog=f"{APPLE}://artist/seed")
+    assert data["status"] == "returned"
+    assert data["artists"][0]["uri"] == f"{APPLE}://artist/other"

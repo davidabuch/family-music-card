@@ -1,3 +1,10 @@
+## 0.2.87 — Related artists
+
+- Explore native similar artists from the visible Apple Music catalog selection.
+- Preserve artist, source and scroll context when opening a related artist.
+- Explain unsupported Spotify artist discovery without account substitution.
+- Reset cancelled discovery when navigating into an album and back.
+
 ## 0.2.86 — Similar songs discovery
 
 - Browse related tracks from a verified recording through Music Assistant.

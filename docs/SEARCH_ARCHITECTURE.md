@@ -185,3 +185,6 @@ retry twice; no retry of playback. Related artists are a separate feature.
 
 ## Search 3.0: similar songs
 Explicit on-demand discovery from a verified song uses MA music/tracks/similar_tracks (limit 25). Native songs retain exact instance scope; shared library songs require explicit verified native mapping selection. Same-instance tracks only, no unavailable mappings or duplicate seed, preserve provider order. No extra ordinary-search requests or playback. Live compatibility is a commissioning gate.
+
+## Related artist discovery
+Extend the bounded discovery endpoint to exact artist identities. Native artist discovery follows the visible artist catalog selection; saved-library seeds require explicit linked native source choice. Apple uses music/artists/similar_artists with an exact provider_filter; Spotify documents no similar-artist support and returns an explicit unsupported state, not a speculative substitute. Return only verified same-instance artists, preserve provider order, cap at 25, omit unavailable/duplicate seeds. No automatic playback or ordinary-search requests. Nested artist review/back preserves discovery; aborting pending discovery for child navigation resets the parent action. Live installed-version compatibility remains a commissioning gate.

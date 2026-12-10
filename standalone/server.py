@@ -64,7 +64,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.86"
+APP_VERSION = "0.2.87"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1350,15 +1350,16 @@ def _artist_source_label(source: str) -> str:
 
 def search_discovery(uri: str, profile: str = "all", provider: str = "all",
                      source_hint: str = "", catalog: str = "") -> dict[str, Any]:
-    """Read provider-related tracks from an exact seed; never modify a queue."""
+    """Read native artist or track relationships; never modify a queue."""
     source, kind, item_id = _detail_route(uri, profile, provider, source_hint)
-    if kind != "track":
-        raise ValueError("Similar songs require an exact song")
+    if kind not in ("track", "artist"):
+        raise ValueError("Discovery requires an exact song or artist")
+    result_key = "tracks" if kind == "track" else "artists"
     raw = client.command("music/item_by_uri", uri=_detail_uri(source, kind, item_id),
                          allow_update_metadata=False)
     selected = _detail_item(raw, source, kind, item_id)
     if not selected:
-        raise MAError("Selected song could not be verified in this source")
+        raise MAError("Selected item could not be verified in this source")
     choices = []
     if source != "library":
         choices.append({"uri": selected["uri"], "label": _artist_source_label(source)})
@@ -1373,43 +1374,53 @@ def search_discovery(uri: str, profile: str = "all", provider: str = "all",
                        if m.get("available") is True}
                 if len(ids) != 1:
                     continue
-                candidate = _detail_uri(instance, "track", next(iter(ids)))
+                candidate = _detail_uri(instance, kind, next(iter(ids)))
                 try:
                     _detail_route(candidate, profile, provider)
                 except ValueError:
                     continue
                 choices.append({"uri": candidate, "label": _artist_source_label(instance)})
     result: dict[str, Any] = {"selected": selected, "catalog_choices": choices,
-                              "catalog": None, "tracks": [], "status": "choose_source"}
+                              "catalog": None, result_key: [], "status": "choose_source"}
     if not choices:
         result["status"] = "no_verified_source"
         if catalog:
-            raise ValueError("Discovery source is not linked to this song")
+            raise ValueError("Discovery source is not linked to this item")
         return result
     if source == "library" and not catalog:
         return result
     chosen = catalog or choices[0]["uri"]
     choice = next((c for c in choices if c["uri"] == chosen), None)
     if choice is None:
-        raise ValueError("Discovery source is not linked to this song")
+        raise ValueError("Discovery source is not linked to this item")
     listing_source, _, listing_id = _detail_route(chosen, profile, provider)
     result["catalog"] = choice
+    # Spotify's MA provider does not expose similar artists. Do not
+    # convert this into a speculative name search or a different account.
+    if kind == "artist" and listing_source.split("--")[0] == "spotify":
+        result["status"] = "unsupported"
+        return result
     try:
-        items = client.command("music/tracks/similar_tracks", item_id=listing_id,
-                               provider_instance_id_or_domain=listing_source, limit=25)
+        command = ("music/tracks/similar_tracks" if kind == "track"
+                   else "music/artists/similar_artists")
+        args = {"item_id": listing_id, "provider_instance_id_or_domain": listing_source,
+                "limit": 25}
+        if kind == "artist":
+            args["provider_filter"] = listing_source
+        items = client.command(command, **args)
         if not isinstance(items, list):
-            raise MAError("Unexpected related-track listing")
+            raise MAError("Unexpected discovery listing")
         seen = {chosen}
         omitted = len(items) > 25
-        for raw_track in items[:25]:
-            track = _detail_item(raw_track, listing_source, "track")
-            if not track or track["search_availability"] == "reported_unavailable":
+        for raw_item in items[:25]:
+            entry = _detail_item(raw_item, listing_source, kind)
+            if not entry or entry["search_availability"] == "reported_unavailable":
                 omitted = True
                 continue
-            if track["uri"] not in seen:
-                result["tracks"].append(track)
-                seen.add(track["uri"])
-        result["status"] = ("limited" if omitted else "returned" if result["tracks"]
+            if entry["uri"] not in seen:
+                result[result_key].append(entry)
+                seen.add(entry["uri"])
+        result["status"] = ("limited" if omitted else "returned" if result[result_key]
                             else "empty_or_unconfirmed")
     except (MAError, TimeoutError, ValueError, OSError):
         result["status"] = "request_failed"
