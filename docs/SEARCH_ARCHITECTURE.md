@@ -182,3 +182,6 @@ limited/empty/unconfirmed/failed responses; no claim of complete discography.
 Nested album/song review retains the artist context and scroll position. Back
 returns to artist then search. No playback on browsing. Admission refusals may
 retry twice; no retry of playback. Related artists are a separate feature.
+
+## Search 3.0: similar songs
+Explicit on-demand discovery from a verified song uses MA music/tracks/similar_tracks (limit 25). Native songs retain exact instance scope; shared library songs require explicit verified native mapping selection. Same-instance tracks only, no unavailable mappings or duplicate seed, preserve provider order. No extra ordinary-search requests or playback. Live compatibility is a commissioning gate.

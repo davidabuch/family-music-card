@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.85";
+const APP_VERSION = "0.2.86";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1241,7 +1241,7 @@ function renderSearchDetail() {
   const context = state.searchDetail;
   if (!context) return;
   $("#searchDetailTitle").textContent = context.kind === "artists" ? "Artist" : "Album details";
-  $("#closeSearchDetail").textContent = context.parent ? "‹ Artist" : "‹ Search";
+  $("#closeSearchDetail").textContent = context.parent ? (context.parent.kind === "artists" ? "‹ Artist" : "‹ Song") : "‹ Search";
   if (context.kind === "artists") {
     renderArtistDetail(context);
     return;
@@ -1293,11 +1293,14 @@ function renderSearchDetail() {
     '<p>' + escapeHtml(searchSourceLabel(data?.album || selected)) + '</p></div></div>' +
     '<p class="detail-destination">Play on ' + escapeHtml(destination ? playerName(destination) : "selected speaker") + '</p>' +
     actions +
+    (kind === "tracks" && data && state.searchEngine === "2"
+      ? renderDiscoveryMarkup(context) : "") +
     (error ? '<div class="empty">' + escapeHtml(error) + '<button type="button" id="retrySearchDetail">Retry</button></div>'
       : !data ? '<div class="empty">Loading album and songs…</div>'
       : (data.notice ? '<p class="detail-notice">' + escapeHtml(data.notice) + '</p>' : '') +
         (tracks.length ? '<h3>Songs (' + tracks.length + ')</h3><div class="detail-tracks">' + list + '</div>' : '') +
         (data.truncated ? '<p class="detail-notice">Showing up to 200 tracks.</p>' : ''));
+  wireDiscovery(body,context);
   body.querySelector("#retrySearchDetail")?.addEventListener("click",()=>void openSearchDetail(item,kind,{replace:true}));
   body.querySelectorAll("[data-detail-play]").forEach(button=>button.addEventListener("click",async()=>{
     if (state.searchDetail !== context || state.pendingUri || searchScopeKey() !== context.key) return;
@@ -1305,6 +1308,78 @@ function renderSearchDetail() {
     if (!media) return;
     await playItem(media,button,accepted=>recordSearchPreference(context.profile,context.epoch,accepted));
   }));
+}
+
+function renderDiscoveryMarkup(context) {
+  const discovery = context.discovery;
+  if (!discovery) return '<div class="artist-listing"><button type="button" class="artist-source" id="discoverSongs">Similar songs</button></div>';
+  const data = discovery.data;
+  const choices = data?.catalog_choices || discovery.choices || [];
+  const selected = data?.catalog?.uri || discovery.catalog;
+  const sources = choices.map((choice,i) => '<button type="button" class="artist-source' +
+    (choice.uri === selected ? ' active' : '') + '" data-discovery-source="' + i +
+    '" aria-pressed="' + String(choice.uri === selected) + '">' + escapeHtml(choice.label) + '</button>').join("");
+  const notes = {choose_source:"Choose a linked music source.",no_verified_source:"No verified source for this song.",
+    empty_or_unconfirmed:"No similar songs returned; availability is unconfirmed.",
+    limited:"Some entries could not be verified or the limit was reached.",
+    request_failed:"Similar songs unavailable. Try again later."};
+  const note = discovery.loading ? "Finding similar songs…" : discovery.error || notes[data?.status] || "";
+  return '<section class="artist-listing" aria-label="Similar songs"><h3>Similar songs</h3>' +
+    (sources ? '<div class="artist-sources">' + sources + '</div>' : '') +
+    (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') +
+    (data?.tracks?.length ? '<p class="detail-notice">Recommendations returned for this recording.</p>' +
+      searchSection("Similar songs (" + data.tracks.length + ")","tracks",data.tracks,true) : '') +
+    (!discovery.loading && (discovery.error || data?.status === "request_failed")
+      ? '<button type="button" class="artist-source" id="discoverSongs">Retry similar songs</button>' : '') + '</section>';
+}
+
+function wireDiscovery(body,context) {
+  const discovery = context.discovery;
+  body.querySelector("#discoverSongs")?.addEventListener("click",()=>
+    void loadDiscovery(context,discovery?.catalog || ""));
+  const choices = discovery?.data?.catalog_choices || discovery?.choices || [];
+  body.querySelectorAll("[data-discovery-source]").forEach(button=>button.addEventListener("click",()=>{
+    const choice = choices[Number(button.dataset.discoverySource)];
+    if (!choice || discovery?.loading || choice.uri === discovery?.data?.catalog?.uri) return;
+    void loadDiscovery(context,choice.uri);
+  }));
+  const tracks = discovery?.data?.tracks || [];
+  const section = body.querySelector('section[aria-label="Similar songs"] [data-search-kind]');
+  if (section && tracks.length) wirePlayable(section,[tracks],null,media=>{
+    if (state.searchDetail !== context || searchScopeKey() !== context.key) return;
+    return openSearchDetail(media,"tracks",{parent:context});
+  });
+}
+
+async function loadDiscovery(context,catalog) {
+  if (state.searchDetail !== context || context.discovery?.loading ||
+      searchScopeKey() !== context.key || context.kind !== "tracks" || !context.data?.selected?.uri) return;
+  state.searchDetailController?.abort();
+  const controller = new AbortController();
+  state.searchDetailController = controller;
+  const choices = context.discovery?.data?.catalog_choices || context.discovery?.choices || [];
+  context.discovery = {loading:true,catalog,choices};
+  const rerender = () => {
+    const scroll = $("#searchDetail").scrollTop;
+    renderSearchDetail();
+    $("#searchDetail").scrollTop = scroll;
+  };
+  rerender();
+  try {
+    const params = new URLSearchParams({uri:context.data.selected.uri,profile:context.profile,
+      provider:context.provider,source:detailSourceHint(context.data.selected),catalog});
+    const data = await api("/api/search-discovery?" + params,{signal:controller.signal});
+    if (state.searchDetail !== context || controller.signal.aborted || searchScopeKey() !== context.key) return;
+    context.discovery = {data,catalog,choices};
+    rerender();
+  } catch (error) {
+    if (state.searchDetail === context && !controller.signal.aborted && searchScopeKey() === context.key) {
+      context.discovery = {error:error.message,catalog,choices};
+      rerender();
+    }
+  } finally {
+    if (state.searchDetailController === controller) state.searchDetailController = null;
+  }
 }
 
 function backSearchDetail() {

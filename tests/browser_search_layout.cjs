@@ -60,6 +60,11 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           if(url.pathname==="/api/info")json={frontend:"standalone",version:"test"};
           if(url.pathname==="/api/state")json={players:[{player_id:"fixture",name:"Test speaker",state:"idle",available:true}],queues:[]};
           if(url.pathname==="/api/play"){playRequests.push(route.request().postDataJSON());json={accepted:true};}
+          if(url.pathname==="/api/search-discovery"){
+            json={selected:tracks[0],catalog:{uri:tracks[0].uri,label:"Apple Music · David"},
+              catalog_choices:[{uri:tracks[0].uri,label:"Apple Music · David"}],
+              tracks:[tracks[1]],status:"returned"};
+          }
           if(url.pathname==="/api/search-detail"){
             if (url.searchParams.get("uri")===artist.uri) {
               const choices=[{uri:artist.uri,label:"Saved library"},{uri:"apple_music--fixture://artist/1",label:"Apple Music · David"}];
@@ -147,6 +152,15 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator("#searchDetail .detail-selected-song").waitFor();
         await page.locator("#searchDetail .detail-track.selected").waitFor();
         assert.equal(playRequests.length,0,"browsing a song must not play");
+        await page.locator("#discoverSongs").click();
+        await page.locator('section[aria-label="Similar songs"] .playable').first().waitFor();
+        assert.equal(playRequests.length,0,"discovery must not play");
+        await page.locator('section[aria-label="Similar songs"] .playable').first().click();
+        await page.locator(".detail-selected-song").filter({hasText:tracks[1].name}).waitFor();
+        assert.equal(playRequests.length,0,"related song review must not play");
+        await page.locator("#closeSearchDetail").click();
+        await page.locator(".detail-selected-song").filter({hasText:tracks[0].name}).waitFor();
+        assert.equal(await page.locator('section[aria-label="Similar songs"] .playable').count(),1);
         await page.locator("#searchDetail .detail-play").filter({hasText:"Play song"}).click();
         await page.waitForFunction(()=>document.querySelector("#nowView").classList.contains("active"));
         assert.deepEqual(playRequests,[{queue_id:"fixture",media:tracks[0].uri}]);

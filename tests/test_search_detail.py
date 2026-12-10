@@ -266,3 +266,77 @@ def test_artist_listing_is_bounded(monkeypatch):
     data = server.search_detail(f"{APPLE}://artist/1", "david")
     assert len(data["albums"]) == 200 and len(data["top_tracks"]) == 50
     assert set(data["section_states"].values()) == {"limited"}
+
+def test_similar_tracks_exact_scope_and_no_queue_commands(monkeypatch):
+    seed = item("track", "seed")
+    related = item("track", "other")
+    wrong = item("track", "wrong", ALEXIS)
+    unavailable = item("track", "unavailable")
+    unavailable["provider_mappings"][0]["available"] = False
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return seed
+        assert name == "music/tracks/similar_tracks"
+        return [seed, related, wrong, unavailable, related]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{APPLE}://track/seed", "david", "apple")
+    assert [x["uri"] for x in data["tracks"]] == [f"{APPLE}://track/other"]
+    assert data["status"] == "limited"
+    assert calls == [
+        ("music/item_by_uri", {"uri": f"{APPLE}://track/seed", "allow_update_metadata": False}),
+        ("music/tracks/similar_tracks", {"item_id": "seed",
+                                        "provider_instance_id_or_domain": APPLE, "limit": 25}),
+    ]
+    with pytest.raises(ValueError):
+        server.search_discovery(f"{ALEXIS}://track/seed", "david", "apple")
+    with pytest.raises(ValueError):
+        server.search_discovery(f"{APPLE}://track/seed", "david", "spotify")
+
+
+def test_library_discovery_requires_explicit_verified_source(monkeypatch):
+    seed = item("track", "seed")
+    seed["uri"] = "library://track/1"
+    seed["provider_mappings"].append(
+        {"provider_instance": ALEXIS, "item_id": "other", "available": True}
+    )
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return seed
+        assert args["provider_instance_id_or_domain"] == APPLE
+        return [item("track", "similar")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery("library://track/1")
+    assert data["status"] == "choose_source" and len(calls) == 1
+    assert len(data["catalog_choices"]) == 2
+    with pytest.raises(ValueError):
+        server.search_discovery("library://track/1", catalog=f"{APPLE}://track/unlinked")
+    data = server.search_discovery("library://track/1", catalog=f"{APPLE}://track/seed")
+    assert data["status"] == "returned"
+    assert data["tracks"][0]["uri"] == f"{APPLE}://track/similar"
+
+
+@pytest.mark.parametrize("outcome,status", [
+    ([], "empty_or_unconfirmed"),
+    (None, "request_failed"),
+    ([item("track", str(i)) for i in range(30)], "limited"),
+])
+def test_discovery_bounded_and_failure_isolated(monkeypatch, outcome, status):
+    def command(name, **args):
+        if name == "music/item_by_uri":
+            return item("track", "seed")
+        if outcome is None:
+            raise server.MAError("temporary")
+        return outcome
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{APPLE}://track/seed", "david")
+    assert data["status"] == status
+    assert len(data["tracks"]) <= 25

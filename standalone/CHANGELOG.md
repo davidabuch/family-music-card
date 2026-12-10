@@ -1,3 +1,10 @@
+## 0.2.86 — Similar songs discovery
+
+- Browse related tracks from a verified recording through Music Assistant.
+- Choose an exact linked source for a saved-library song; no implicit account substitution.
+- Open a related song for review and return to the original recording.
+- No discovery playback or queue changes; bounded read-only requests.
+
 ## 0.2.85 — Artist catalog and discography
 
 - Open a dedicated artist page with artwork, native top songs, album editions,
