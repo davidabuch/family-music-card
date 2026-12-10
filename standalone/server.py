@@ -38,7 +38,11 @@ try:
         select_context_categories,
     )
     from standalone.search_engine import (
-        SearchCache, enhanced_search, is_name_only_apple_artist, media_query, rank,
+        SearchCache,
+        enhanced_search,
+        is_name_only_apple_artist,
+        media_query,
+        rank,
     )
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
@@ -52,7 +56,11 @@ except ModuleNotFoundError:  # Direct execution inside the standalone App image.
         select_context_categories,
     )
     from search_engine import (
-        SearchCache, enhanced_search, is_name_only_apple_artist, media_query, rank,
+        SearchCache,
+        enhanced_search,
+        is_name_only_apple_artist,
+        media_query,
+        rank,
     )
     from temporary_groups import Observation, TemporaryGroups
 
