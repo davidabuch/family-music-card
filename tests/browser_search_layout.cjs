@@ -81,16 +81,29 @@ test("WebKit search results remain visible and scrollable above reduced viewport
             ].filter(s=>(mode==="context"||mode===s.kind)&&
               (provider==="all"||s.id.startsWith(provider==="apple"?"apple_music--":"spotify--")));
             const source=sources.find(s=>s.id===id)||null;
+            const facets=[{kind:"genre",value:"jazz",concept:"jazz"},
+              {kind:"mood",value:"relaxing",concept:"relaxing"},
+              {kind:"occasion",value:"dinner",concept:"dinner"}];
+            const evidence=(matches)=>({
+              matched:matches.map(([i,origin,match,phrase])=>({kind:facets[i].kind,
+                value:facets[i].value,origin,match,phrase})),
+              missing:facets.filter((f,i)=>!matches.some(m=>m[0]===i)).map(({kind,value})=>({kind,value}))
+            });
             const categories=source?.kind==="categories"?[
-              {id:"jazz",name:"Dinner Jazz",matched_terms:["dinner","jazz"]},
-              {id:"rock",name:"Rock",matched_terms:[]}
+              {id:"jazz",name:"Dinner Jazz",matched_terms:["dinner","jazz"],
+                context_evidence:evidence([[0,"title","exact","jazz"],[2,"title","exact","dinner"]])},
+              {id:"rock",name:"Rock",matched_terms:[],context_evidence:evidence([])}
             ]:[];
             const selected=categories.find(c=>c.id===category)||null;
-            const items=selected?[{uri:id+"://playlist/1",name:"Jazz Dinner",media_type:"playlist",matched_terms:["jazz"]},
-              {uri:id+"://playlist/2",name:"Other Music",media_type:"playlist",matched_terms:[]}]:
-              source?.kind==="stations"?[{uri:id+"://playlist/ra.1",name:"Personal station",media_type:"playlist",matched_terms:[]}]:[];
+            const items=selected?[{uri:id+"://playlist/1",name:"Mellow Jazz Dinner",media_type:"playlist",matched_terms:["jazz","dinner"],
+                context_evidence:evidence([[0,"title","exact","jazz"],[1,"title","alias","mellow"],[2,"title","exact","dinner"]])},
+              {uri:id+"://playlist/2",name:"Other Music",media_type:"playlist",matched_terms:[],
+                context_evidence:evidence([[0,"category","exact","jazz"],[2,"category","exact","dinner"]])}]:
+              source?.kind==="stations"?[{uri:id+"://playlist/ra.1",name:"Personal station",media_type:"playlist",matched_terms:[],
+                context_evidence:evidence([])}]:[];
             curatedRequests.push({q,mode,id,category,profile,provider});
             json={scope:"provider_curated",query:q,mode,sources,source,categories,selected,items,
+              semantic:{state:"structured",facets},
               status:!source?"choose_source":source.kind==="categories"&&!selected?"choose_category":"returned"};
           }
           if(url.pathname==="/api/search-genre"){
@@ -383,6 +396,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator("#searchInput").fill("relaxing jazz for dinner");
         await page.locator(".curated-intent").waitFor();
         await page.locator("[data-curated-source]").filter({hasText:"Spotify"}).waitFor();
+        await page.locator(".context-facets").filter({hasText:"genre: jazz · mood: relaxing · occasion: dinner"}).waitFor();
         assert.equal(curatedRequests.at(-1).profile,"david");
         assert.equal(curatedRequests.at(-1).id,"");
         await page.locator("[data-curated-source]").filter({hasText:"Spotify"}).click();
@@ -393,8 +407,12 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().waitFor();
         assert.equal(curatedRequests.at(-1).category,"jazz");
         assert.equal(await page.locator("#playCurated").count(),0);
+        await page.locator('#searchBody section[data-search-kind="playlists"]').filter({hasText:"Name evidence for every facet"}).waitFor();
+        await page.locator('#searchBody section[data-search-kind="playlists"]').filter({hasText:"Partial facet evidence"}).waitFor();
+        await page.locator("#searchBody .context-evidence").filter({hasText:"Unconfirmed: relaxing"}).first().waitFor();
         await page.locator('#searchBody [data-search-kind="playlists"] .playable').first().click();
-        await page.locator(".curated-review").filter({hasText:"Jazz Dinner"}).waitFor();
+        await page.locator(".curated-review").filter({hasText:"Mellow Jazz Dinner"}).waitFor();
+        await page.locator(".curated-review .context-evidence").filter({hasText:"relaxing (title: mellow)"}).waitFor();
         assert.equal(await page.locator("#playCurated").textContent(),"Play playlist");
         assert.equal(playRequests.length,playCount);
         await page.locator("[data-curated-source]").filter({hasText:"Apple Music"}).click();
