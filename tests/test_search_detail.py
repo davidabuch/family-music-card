@@ -506,7 +506,7 @@ def test_era_listing_failure_distinct_from_zero_matches(monkeypatch):
     assert data["era"]["matched"] == 0
     assert data["albums"] == []
 
-def _genre_fixture(ident="12", name="Classic Rock", content_type="music"):
+def _genre_fixture(ident="12", name="Classic Rock", content_type=None):
     return {"uri": f"library://genre/{ident}", "media_type": "genre",
             "name": name, "content_type": content_type}
 
@@ -521,7 +521,7 @@ def test_genre_choice_requires_native_music_taxonomy_and_no_automatic_listing(mo
 
     def command(name, **args):
         calls.append((name, args))
-        return [_genre_fixture(), _genre_fixture("13", "Rock"),
+        return [_genre_fixture(), _genre_fixture("13", "Rock", "music"),
                 _genre_fixture("14", "Rock", "podcast"),
                 _genre_fixture("invalid"), _genre_fixture()]
 
@@ -531,6 +531,8 @@ def test_genre_choice_requires_native_music_taxonomy_and_no_automatic_listing(mo
     assert data["choices"] == [{"id": "12", "name": "Classic Rock"},
                                {"id": "13", "name": "Rock"}]
     assert not data["items"] and data["selected"] is None
+    assert data["taxonomy_evidence"] == {"received": 5, "rejected": 2, "verified": 2}
+    assert data["limited"] is True
     assert calls == [("music/genres/library_items", {
         "search": "classic rock", "content_type": "music", "hide_empty": True,
         "limit": 26, "offset": 0, "summary": False,
@@ -615,3 +617,13 @@ def test_genre_bounded_listing_and_failure_distinction(monkeypatch):
     assert result["status"] == "request_failed" and result["selected"]["id"] == "12"
     monkeypatch.setattr(server.client, "command", lambda *a, **k: [])
     assert server.search_genre("rock")["status"] == "empty_or_unconfirmed"
+
+
+def test_genre_conflicting_taxonomy_not_reported_as_no_matches(monkeypatch):
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: [
+        _genre_fixture("12", "Jazz", "podcast"), _genre_fixture("13", "Jazz", "audiobook"),
+    ])
+    result = server.search_genre("jazz")
+    assert result["status"] == "unverified_taxonomy"
+    assert result["taxonomy_evidence"] == {"received": 2, "rejected": 2, "verified": 0}
+    assert not result["choices"]
