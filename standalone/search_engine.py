@@ -213,11 +213,65 @@ def _identity(uri: Any) -> tuple[str, str] | None:
     return provider.split("--", 1)[0], path
 
 
+def _name_only_apple_artist(item: dict[str, Any]) -> bool:
+    """MA can construct an Apple artist mapping from a credit name, not an ID."""
+    identity = _identity(item.get("uri"))
+    return bool(identity and identity[0] == "apple_music"
+                and not identity[1][7:].isdecimal()
+                and _credit_name(identity[1][7:]) == _credit_name(item.get("name")))
+
+
+def _catalog_domain(item: dict[str, Any]) -> str:
+    """Independent service evidence comes from actual native result URIs."""
+    uri = item.get("uri")
+    if not isinstance(uri, str) or "://" not in uri:
+        return ""
+    domain = uri.split("://", 1)[0].split("--", 1)[0]
+    if domain not in ("apple_music", "spotify"):
+        return ""
+    if item.get("search_availability") == "reported_unavailable":
+        return ""
+    return domain
+
+
+def _title_credit_key(item: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(sorted({_credit_name(a.get("name")) for a in item.get("artists", [])
+                         if isinstance(a, dict) and a.get("name")}))
+
+
+def _corroborated_title(query: str, unique: dict[str, Any]) -> tuple[str, tuple[str, ...]] | None:
+    """Resolve a weak artist/title collision using independent native catalogs.
+
+    Group only for ranking, never identity or playback consolidation. Require
+    exact titles, distinct credited names and two service domains. Repeated
+    editions on one service alone do not constitute corroboration.
+    """
+    groups: dict[tuple[str, tuple[str, ...]], list[dict[str, Any]]] = {}
+    for kind in ("tracks", "albums"):
+        for item in unique[kind]:
+            if _exact_score(query, item.get("name")) < 98:
+                continue
+            credits = _title_credit_key(item)
+            if not credits or any(canonical(credit) == query for credit in credits):
+                continue
+            if _catalog_domain(item):
+                groups.setdefault((kind, credits), []).append(item)
+    best = None
+    best_score = (1, 0)
+    for group, items in groups.items():
+        domains = {_catalog_domain(item) for item in items}
+        # Counts are bounded ranking hints, not popularity or recording identity.
+        score = (len(domains), min(len(items), 6))
+        if score[0] >= 2 and score > best_score:
+            best, best_score = group, score
+    return best
+
+
 def _credit_strength(artist: dict[str, Any], credit: dict[str, Any]) -> int:
     identity = _identity(artist.get("uri"))
     credited = _identity(credit.get("uri"))
     if identity and credited and identity == credited:
-        return 3
+        return 1 if _name_only_apple_artist(credit) else 3
     if _credit_name(artist.get("name")) != _credit_name(credit.get("name")):
         return 0
     # A name-only credit (MA Apple Music may return one) is weaker than an ID.
@@ -324,6 +378,9 @@ def rank(query: str, results: dict[str, Any], limit: int,
          *, allow_correction: bool = True) -> dict[str, Any]:
     key = canonical(query)
     unique = {kind: _unique(results.get(kind, [])) for kind in KINDS}
+    # Apple name-only credit stubs are not browseable artist catalog identities.
+    # Keep nested credit names for relevance, not as selectable seed results.
+    unique["artists"] = [i for i in unique["artists"] if not _name_only_apple_artist(i)]
     # An exact name alone is insufficient: different artists can share it.
     support = {i["uri"]: _artist_support(i, unique) for i in unique["artists"]}
     candidates = sorted(unique["artists"], key=lambda i: (
@@ -332,12 +389,26 @@ def rank(query: str, results: dict[str, Any], limit: int,
     ))
     artist = candidates[0] if candidates else None
     artist_intent = bool(artist and match_score(key, artist.get("name")) >= 98)
+    collision = None
+    if artist_intent and artist is not None and support[artist["uri"]][1] <= 1:
+        collision = _corroborated_title(key, unique)
+        if collision:
+            artist_intent = False
     ordered = {}
     for kind, items in unique.items():
         if kind == "artists":
             ordered[kind] = candidates[:limit]
             continue
-        ranked = sorted(items, key=lambda item: -item_score(key, item, artist_intent))
+        if collision and kind == collision[0]:
+            # Preserve provider order within a corroborated group. Never use
+            # the names alone to merge different editions or native URIs.
+            ranked = sorted(items, key=lambda item: (
+                -int(_exact_score(key, item.get("name")) >= 98
+                     and _title_credit_key(item) == collision[1]),
+                -item_score(key, item, artist_intent),
+            ))
+        else:
+            ranked = sorted(items, key=lambda item: -item_score(key, item, artist_intent))
         ordered[kind] = _consolidate(ranked, kind)[:limit]
         if kind in ("tracks", "albums"):
             ordered[kind] = [
@@ -347,6 +418,8 @@ def rank(query: str, results: dict[str, Any], limit: int,
     top = None
     if artist_intent:
         top = {"kind": "artists", "item": artist}
+    elif collision and ordered[collision[0]]:
+        top = {"kind": collision[0], "item": ordered[collision[0]][0]}
     else:
         best = 97
         for kind in ("tracks", "albums", "artists", "playlists"):
