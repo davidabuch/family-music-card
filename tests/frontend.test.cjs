@@ -601,3 +601,40 @@ test('shareable URI input never schedules a library preview', () => {
   run(`$("#searchInput").value="https://open.spotify.com/track/example";scheduleSearchPreview()`);
   assert.equal(run('state.searchPreviewTimer'),null);
 });
+
+
+test('search personalization is opt-in, profile-scoped and bounded', () => {
+  const {run} = standalone();
+  run(`const prefsStorage=new Map();
+    localStorage.getItem=k=>prefsStorage.get(k)||null;
+    localStorage.setItem=(k,v)=>prefsStorage.set(k,v);
+    state.searchProfile="david";state.searchPreferenceEpoch=1;
+    state.prefItem={uri:"spotify://track/1",artists:[{uri:"spotify://artist/1"}]};
+    recordSearchPreference("david",1,state.prefItem);
+  `);
+  assert.equal(run('prefsStorage.size'),0);
+  run('writeSearchPreferences("david",{enabled:true,entries:[]});recordSearchPreference("david",1,state.prefItem)');
+  assert.equal(run('readSearchPreferences("david").entries.length'),2);
+  assert.equal(run('readSearchPreferences("kaelah").enabled'),false);
+  run('state.searchProfile="kaelah";recordSearchPreference("david",1,state.prefItem)');
+  assert.equal(run('readSearchPreferences("david").entries[0][1]'),1);
+  run('state.searchProfile="david";state.searchPreferenceEpoch=2;recordSearchPreference("david",1,state.prefItem)');
+  assert.equal(run('readSearchPreferences("david").entries[0][1]'),1);
+  run(`for(let i=0;i<60;i++) recordSearchPreference("david",2,{uri:"spotify://track/"+i});`);
+  assert.equal(run('readSearchPreferences("david").entries.length'),48);
+  assert.equal(run('writeSearchPreferences("all",{enabled:true,entries:[]})'),false);
+});
+
+test('personalization only reorders equal relevant groups and never moves Top Result', () => {
+  const {run} = standalone();
+  run(`const tieItems=[
+    {uri:"spotify://track/top",search_relevance:120},
+    {uri:"spotify://track/a",search_relevance:100},
+    {uri:"spotify://track/b",search_relevance:100},
+    {uri:"spotify://track/weak",search_relevance:60}
+  ];const pref={enabled:true,entries:[["spotify://track/b",4],["spotify://track/weak",10]]};
+  const ranked=personalizeSearchItems(tieItems,"tracks",tieItems[0].uri,pref);`);
+  assert.equal(run('ranked.map(i=>i.uri).join(",")'),"spotify://track/top,spotify://track/b,spotify://track/a,spotify://track/weak");
+  assert.equal(run('tieItems[1].uri'),"spotify://track/a");
+  assert.equal(run('personalizeSearchItems(tieItems,"artists","",pref)===tieItems'),true);
+});

@@ -277,6 +277,11 @@ def rank(query: str, results: dict[str, Any], limit: int,
             continue
         ranked = sorted(items, key=lambda item: -item_score(key, item, artist_intent))
         ordered[kind] = _consolidate(ranked, kind)[:limit]
+        if kind in ("tracks", "albums"):
+            ordered[kind] = [
+                {**item, "search_relevance": item_score(key, item, artist_intent)}
+                for item in ordered[kind]
+            ]
     top = None
     if artist_intent:
         top = {"kind": "artists", "item": artist}

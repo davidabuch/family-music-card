@@ -123,3 +123,20 @@ with warm MA. Beatls: exact unrelated playlist promoted, Beatles retrieved,
 14673 ms and two upstream calls. Candidate corrects from existing retrieved
 items, preserves original query until explicit selection, adds regressions for
 ambiguous names and exact-match protection. CI/live evidence pending.
+
+## 0.2.77 live verification
+PR #128 merged b045aaadaff95447f451501efeaad43027e5d968; exact tested tree
+fb058677d37d28ed8d13c0a51d182a074dccd3af matched; CI 48482973441 green.
+/api/info and /api/health confirmed 0.2.77, 19 players. All five live full
+searches returned expected Top Result: Fleetwood Mak -> Fleetwood Mac;
+Beatls -> The Beatles; Hotel Californa Eagles -> Eagles Hotel California;
+Eagles and The Eagles -> correct band, no correction. Each used one MA call.
+Warm MA origin 90–147 ms. Candidate-backed correction HA OBSERVED, not full
+25-case typo benchmark or actual iOS interaction. No playback stimulus.
+
+## 0.2.78 candidate
+Inspected queue-based recents and provider-scoped favorites. Queue history
+cannot prove individual identity; no use of shared history or inferred favorites.
+Opt-in local selection counters and relevance-tier tie-breaker implemented.
+CI and live asset/metadata verification pending; actual browser opt-in and
+physical playback remain NOT RUN. No preference data collected by commissioning.

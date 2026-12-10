@@ -1,3 +1,11 @@
+## 0.2.78 — Optional local search personalization
+
+- Named profiles may opt into device-local search selection preferences.
+- Tie-break equally relevant track/album results; never displace Top Result,
+  promote weak matches, alter URI or change account routing.
+- Store at most 48 exact item/artist IDs per opted-in profile, no queries or
+  shared speaker history; reset or turn off to clear. No new provider calls.
+
 ## 0.2.77 — Candidate-backed query correction
 
 - Recognize a single insertion, deletion, substitution or adjacent transposition.

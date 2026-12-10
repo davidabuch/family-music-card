@@ -500,3 +500,13 @@ def test_short_and_multi_error_queries_do_not_trigger_correction():
             assert "suggested_query" not in result
         else:
             assert result["suggested_query"] == "Adele"
+
+
+def test_search_relevance_is_exposed_without_changing_candidate_identity():
+    raw = {"tracks": [media("track/1", "Hotel California", "Eagles"),
+                      media("track/2", "Hotel California", "Other")]}
+    result = rank("Eagles Hotel California", raw, 40)
+    assert result["tracks"][0]["uri"] == "track/1"
+    assert result["tracks"][0]["search_relevance"] == 120
+    assert result["tracks"][1]["search_relevance"] < 120
+    assert "search_relevance" not in raw["tracks"][0]

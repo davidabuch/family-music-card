@@ -77,3 +77,16 @@ matches retain priority. An exact playlist stays in its category even when a
 corroborated artist is promoted. Re-rank existing candidates, do not silently
 rewrite typed text or issue extra provider calls. Explicit selection submits the
 suggestion. This is bounded candidate-backed correction, not a global lexicon.
+
+## Local personalization
+The shared speaker queue history does not establish who listened. Do not infer
+personal ownership from recents or global favorite flags. Named profiles may
+opt into a browser-local preference counter derived from their accepted search
+play selections (not verified physical listening). Exact item/artist URI keys,
+48 entries maximum per profile, counts capped at 10. Off by default; reset or
+disable clears entries. No server persistence, additional provider calls or
+cross-profile reuse. Profile selector is not an authentication boundary.
+Tie-break only contiguous equal-relevance track/album runs with score >=75;
+server Top Result is pinned, all URIs and recording groups unchanged. Everyone
+and classic search are excluded. A later cross-device/history feature requires
+authoritative individual identity and explicit design.
