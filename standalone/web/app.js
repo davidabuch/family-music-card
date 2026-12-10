@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.81";
+const APP_VERSION = "0.2.82";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -11,6 +11,7 @@ const state = {
   searchProfile: localStorage.getItem("family-music-search-profile") || "all",
   searchRequestId: 0,
   searchController: null,
+  singleResponseCatalog: localStorage.getItem("family-music-single-response") === "true",
   searchPreviewTimer: null,
   searchPreferenceEpoch: 0,
   searchResults: null,
@@ -1161,6 +1162,21 @@ function syncSearchPreferences() {
   $("#resetSearchPreferences").disabled = !prefs.enabled || !prefs.entries.length;
 }
 
+function catalogProgressNotice(meta) {
+  if (!meta?.source_states) return "";
+  const labels = {library:"Library", apple_music:"Apple Music", spotify:"Spotify"};
+  const status = {pending:"searching…", results_returned:"results", no_library_matches:"no matches",
+    empty_or_unconfirmed:"no results / unconfirmed", request_failed:"request failed"};
+  const sources = Object.entries(labels).map(([key,label]) =>
+    '<span class="catalog-source-state">' + label + ' · ' +
+    (status[meta.source_states[key]] || "unknown") + '</span>').join("");
+  const message = meta.stream_interrupted ? "Search interrupted · showing received results"
+    : meta.stage === "stream" ? "Updating results…" : meta.status === "partial"
+      ? "Some catalog results may be missing" : "Catalog results";
+  return '<div class="catalog-progress"><strong>' + message + '</strong><div>' + sources +
+    '</div></div>';
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
@@ -1208,8 +1224,9 @@ function showSearchResults() {
     : data.search_meta?.account_catalog_may_be_incomplete
       ? '<div class="favorites-profile-note">Account catalog results may be limited. Everyone searches the shared catalog.</div>'
       : "";
-  body.innerHTML = notice + searchCorrectionMarkup(data) + (sections.join("") ||
-    (preview ? '<div class="empty">No library matches.</div>'
+  body.innerHTML = catalogProgressNotice(data.search_meta) + (data.search_meta?.source_states ? "" : notice) + searchCorrectionMarkup(data) + (sections.join("") ||
+    (data.search_meta?.stage === "stream" ? '<div class="empty">Searching catalog…</div>'
+      : preview ? '<div class="empty">No library matches.</div>'
       : '<div class="empty">No matching music found. Try another search or provider.</div>'));
   body.querySelector("#searchCorrection")?.addEventListener("click", () => applySearchCorrection(data));
   body.querySelectorAll("[data-search-kind]").forEach((section, index) => {
@@ -1297,6 +1314,64 @@ function scheduleSearchPreview() {
   }, 350);
 }
 
+function progressiveCatalogEligible(query, previewOnly) {
+  return !previewOnly && state.searchEngine === "2" && state.provider === "all"
+    && state.searchProfile === "all" && !state.singleResponseCatalog
+    && query.length >= 3 && query.length <= 160 && !/^[a-z][a-z0-9+.-]*:/i.test(query)
+    && typeof window.ReadableStream === "function" && typeof window.TextDecoder === "function";
+}
+
+async function readCatalogStream(path, options, onSnapshot) {
+  const response = await fetch(path, {...options, cache:"no-store"});
+  if (!response.ok) {
+    const error = new Error(response.status === 503
+      ? "Catalog search is busy; try again shortly" : "Catalog search could not start");
+    error.unsupported = response.status === 404 || response.status === 405;
+    throw error;
+  }
+  if (!response.headers.get("Content-Type")?.includes("application/x-ndjson")
+      || !response.body?.getReader) throw new Error("Streaming response unavailable");
+  const reader = response.body.getReader();
+  const decoder = new window.TextDecoder();
+  let buffer = "", total = 0, final = null;
+  const frame = line => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (final) throw new Error("Unexpected catalog frame after completion");
+    if (msg.event === "error") throw new Error("Catalog search interrupted; try again");
+    if (!msg.data || typeof msg.data !== "object" || !msg.data.search_meta) {
+      throw new Error("Invalid catalog response");
+    }
+    if (msg.event === "snapshot") onSnapshot(msg.data);
+    else if (msg.event === "complete") final = msg.data;
+    else throw new Error("Unknown catalog response");
+  };
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > 32 * 1024 * 1024) throw new Error("Catalog response too large");
+      buffer += decoder.decode(value,{stream:true});
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0,newline);
+        buffer = buffer.slice(newline+1);
+        frame(line);
+      }
+      if (buffer.length > 8 * 1024 * 1024) throw new Error("Catalog frame too large");
+      if (final) return final;
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) frame(buffer);
+    if (!final) throw new Error("Catalog search ended before completion");
+    return final;
+  } finally {
+    try {await reader.cancel();} catch (_) {}
+    reader.releaseLock();
+  }
+}
+
 async function runSearch({previewOnly = false} = {}) {
   cancelSearch();
   state.searchResults = null;
@@ -1319,6 +1394,36 @@ async function runSearch({previewOnly = false} = {}) {
     state.searchResults = data;
     showSearchResults();
   };
+  if (progressiveCatalogEligible(query, previewOnly)) {
+    body.innerHTML = '<div class="empty">Searching catalog…</div>';
+    let lastSnapshot = null;
+    try {
+      const streamPath = base.replace("/api/search?", "/api/search-stream?");
+      const final = await readCatalogStream(streamPath, options, data => {
+        if (!current()) return;
+        lastSnapshot = data;
+        show(data);
+      });
+      show(final);
+    } catch (error) {
+      if (!current()) return;
+      if (error.unsupported && !lastSnapshot) {
+        // An older origin has not dispatched a stream; retain its existing path.
+        try { show(await api(base, options)); }
+        catch (fallback) {
+          if (current()) body.innerHTML = '<div class="empty">' + escapeHtml(fallback.message) + '</div>';
+        }
+      } else if (lastSnapshot) {
+        show({...lastSnapshot, search_meta:{...lastSnapshot.search_meta,
+          status:"partial", stream_interrupted:true}});
+      } else {
+        body.innerHTML = '<div class="empty">' + escapeHtml(error.message) + '</div>';
+      }
+    } finally {
+      if (state.searchController === controller) state.searchController = null;
+    }
+    return;
+  }
   const usePreview = state.searchEngine === "2" && query.length >= 3
     && !/^[a-z][a-z0-9+.-]*:/i.test(query);
   body.innerHTML = '<div class="empty">' +
@@ -1964,6 +2069,13 @@ function wire() {
     writeSearchPreferences(state.searchProfile, {enabled:readSearchPreferences(state.searchProfile).enabled, entries:[]});
     syncSearchPreferences();
     if (state.searchResults) showSearchResults();
+  });
+  const catalogToggle = $("#singleResponseCatalog");
+  catalogToggle.checked = state.singleResponseCatalog;
+  catalogToggle.addEventListener("change", () => {
+    state.singleResponseCatalog = catalogToggle.checked;
+    localStorage.setItem("family-music-single-response", String(state.singleResponseCatalog));
+    if ($("#searchInput").value.trim()) void submitSearch();
   });
   const engineToggle = $("#classicSearch");
   engineToggle.checked = state.searchEngine === "legacy";

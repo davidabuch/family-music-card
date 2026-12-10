@@ -59,3 +59,10 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   allow independent result scrolling, retain all filters/settings, and dismiss
   keyboard on explicit submission. Verify WebKit simulated geometry and actual
   iPhone PWA separately; neither substitutes for physical playback verification.
+
+- Progressive shared catalog: library/remote independent delivery, slow source
+  cannot block faster source snapshots, stable final ranking across arrival
+  order, source URI preservation, explicit failed/unconfirmed states, isolated
+  cache, bounded concurrency and cancellation. No scope expansion; named
+  profiles/links/single-service/legacy keep existing path. Actual WebKit stream
+  rendering and origin line flushing must pass; proxy/iPhone delivery separate.

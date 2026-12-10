@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Family Music">
   <title>Family Music</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/styles.css?v=0.2.81">
+  <link rel="stylesheet" href="/styles.css?v=0.2.82">
 <link rel="icon" type="image/png" sizes="32x32" href="/icons/approved-v2/icon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="/icons/approved-v2/icon-16.png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=approved-v2"><link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon-precomposed.png?v=approved-v2"></head>
 <body>
   <main id="app" class="app-shell">
@@ -69,7 +69,7 @@
             <div class="search-option-label">Music type</div>
             <div class="provider-row" aria-label="Search by music type"><button class="search-type active" data-type="all" aria-pressed="true">All</button><button class="search-type" data-type="artists" aria-pressed="false">Artists</button><button class="search-type" data-type="albums" aria-pressed="false">Albums</button><button class="search-type" data-type="songs" aria-pressed="false">Songs</button><button class="search-type" data-type="playlists" aria-pressed="false">Playlists</button><button class="search-type" data-type="radio" aria-pressed="false">Stations</button></div>
             <details class="search-advanced"><summary>Search settings</summary>
-              <label class="favorites-profile-note"><input id="classicSearch" type="checkbox"> Use classic search</label><div id="searchPreferenceControls" class="favorites-profile-note" hidden><label><input id="personalizeSearch" type="checkbox"> Personalize search on this device</label> <button id="resetSearchPreferences" type="button" class="search-reset">Reset</button><p>Uses accepted search play selections for the selected profile only. No shared-speaker history.</p></div>
+              <label class="favorites-profile-note"><input id="classicSearch" type="checkbox"> Use classic search</label><label class="favorites-profile-note"><input id="singleResponseCatalog" type="checkbox"> Use single-response catalog search</label><div id="searchPreferenceControls" class="favorites-profile-note" hidden><label><input id="personalizeSearch" type="checkbox"> Personalize search on this device</label> <button id="resetSearchPreferences" type="button" class="search-reset">Reset</button><p>Uses accepted search play selections for the selected profile only. No shared-speaker history.</p></div>
             </details>
           </div>
         </details>
@@ -87,6 +87,6 @@
     </details>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </main>
-  <script src="/app.js?v=0.2.81" defer></script>
+  <script src="/app.js?v=0.2.82" defer></script>
 </body>
 </html>
