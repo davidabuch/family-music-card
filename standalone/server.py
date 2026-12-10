@@ -28,9 +28,11 @@ from typing import Any
 from xml.etree import ElementTree
 
 try:
+    from standalone.context_search import interpret_context, rank_context
     from standalone.search_engine import SearchCache, enhanced_search, rank
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
+    from context_search import interpret_context, rank_context
     from search_engine import SearchCache, enhanced_search, rank
     from temporary_groups import Observation, TemporaryGroups
 
@@ -64,7 +66,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.92"
+APP_VERSION = "0.2.93"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1222,7 +1224,7 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
                for instance in instances if instance.split("--")[0] in domains]
     result: dict[str, Any] = {
         "scope": "provider_curated", "query": query, "mode": mode,
-        "sources": sources, "source": None, "categories": [], "selected": None,
+        "semantic": interpret_context(query), "sources": sources, "source": None, "categories": [], "selected": None,
         "items": [], "status": "choose_source" if sources else "scope_unsupported",
         "limited": False,
     }
@@ -1263,6 +1265,7 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
                     "id": ident, "name": name[:160],
                     "matched_terms": _curated_name_matches(name, query),
                 })
+            rank_context(result["categories"], result["semantic"])
             if not category:
                 result["status"] = ("choose_category" if result["categories"]
                                     else "empty_or_unconfirmed")
@@ -1294,6 +1297,8 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
                 break
             entry["matched_terms"] = _curated_name_matches(str(entry["name"]), query)
             result["items"].append(entry)
+        rank_context(result["items"], result["semantic"],
+                     result["selected"]["name"] if result["selected"] else "")
         result["status"] = ("limited" if result["limited"] else
                             "returned" if result["items"] else "empty_or_unconfirmed")
     except (MAError, TimeoutError, OSError):
