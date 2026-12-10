@@ -1,3 +1,10 @@
+## 0.2.94 — Combined contextual discovery
+
+- After explicit Spotify account selection, retrieve complementary native categories for structured contextual requests.
+- Select up to three verified categories adding distinct facets. Read only the chosen account, with a ten-second admission budget and existing per-command timeout.
+- Deduplicate exact playlist URIs, preserve observed category memberships and rank combined name evidence. Retain distinct same-name playlists.
+- Present unified results before collapsible individual-category options. Show failed, empty, skipped and limited sections; keep manual browse, literal search and deliberate playback review.
+
 ## 0.2.93 — Contextual facet relevance
 
 - Interpret supported genre, mood and listening-context phrases as separate request facets.
