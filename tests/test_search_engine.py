@@ -510,3 +510,23 @@ def test_search_relevance_is_exposed_without_changing_candidate_identity():
     assert result["tracks"][0]["search_relevance"] == 120
     assert result["tracks"][1]["search_relevance"] < 120
     assert "search_relevance" not in raw["tracks"][0]
+
+
+def test_connector_and_roman_aliases_do_not_change_exact_identity():
+    raw = {"artists": [media("artist/1", "Simon & Garfunkel"),
+                       media("artist/2", "Simon and Garfunkel")],
+           "albums": [media("album/1", "Led Zeppelin IV", "Led Zeppelin"),
+                      media("album/2", "Led Zeppelin 4", "Another Artist")]}
+    assert rank("Simon and Garfunkel", raw, 40)["top_result"]["item"]["uri"] == "artist/2"
+    assert rank("Led Zeppelin 4", raw, 40)["top_result"]["item"]["uri"] == "album/2"
+    raw["albums"].pop()
+    assert rank("Led Zeppelin 4", raw, 40)["top_result"]["item"]["uri"] == "album/1"
+
+
+def test_combined_exact_aliases_keep_full_phrase_and_credit():
+    raw = {"tracks": [media("track/cover", "Thunderstruck", "Other"),
+                      media("track/acdc", "Thunderstruck", "AC/DC"),
+                      media("track/beatles", "Hey Jude", "The Beatles")]}
+    for query, expected in (("ACDC Thunderstruck", "track/acdc"),
+                            ("Hey Jude The Beatles", "track/beatles")):
+        assert rank(query, raw, 40)["top_result"]["item"]["uri"] == expected

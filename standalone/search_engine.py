@@ -24,8 +24,30 @@ def canonical(value: Any) -> str:
     return re.sub(r"^the\s+", "", text)
 
 
-def match_score(query: str, value: Any) -> int:
-    """Exact/compact matches precede token and conservative approximate matches."""
+_ROMAN_SUFFIXES = {
+    roman: str(number) for number, roman in enumerate(
+        ("ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi",
+         "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx"), 2
+    )
+}
+
+
+def _without_connector(value: str) -> str:
+    words = value.split()
+    return " ".join(word for i, word in enumerate(words)
+                    if word != "and" or i in (0, len(words) - 1))
+
+
+def _numeral_equivalent(left: str, right: str) -> bool:
+    # Only compare a terminal Roman numeral to an actual decimal suffix.
+    # Never globally rewrite I, X, mix, artist identity or playback metadata.
+    a, b = left.split(), right.split()
+    return (len(a) >= 2 and len(b) >= 2 and a[:-1] == b[:-1]
+            and (_ROMAN_SUFFIXES.get(a[-1]) == b[-1]
+                 or _ROMAN_SUFFIXES.get(b[-1]) == a[-1]))
+
+
+def _exact_score(query: str, value: Any) -> int:
     name = canonical(value)
     if not name or not query:
         return 0
@@ -33,11 +55,38 @@ def match_score(query: str, value: Any) -> int:
         return 100
     if name.replace(" ", "") == query.replace(" ", ""):
         return 98
+    a, b = _without_connector(query), _without_connector(name)
+    if len(a.split()) >= 2 and a == b:
+        return 98
+    if _numeral_equivalent(query, name):
+        return 98
+    return 0
+
+
+def match_score(query: str, value: Any) -> int:
+    """Exact/alias matches precede token and conservative approximate matches."""
+    name = canonical(value)
+    if not name or not query:
+        return 0
+    if exact := _exact_score(query, value):
+        return exact
     if set(query.split()) <= set(name.split()):
         return 75
     if len(query) >= 5 and SequenceMatcher(None, query, name).ratio() >= 0.85:
         return 60
     return 0
+
+
+def _combined_exact(query: str, title: Any, artist: Any) -> bool:
+    """Compare complete artist and title phrases in either order, with aliases."""
+    words = query.split()
+    for split in range(1, len(words)):
+        first = canonical(" ".join(words[:split]))
+        second = canonical(" ".join(words[split:]))
+        if ((_exact_score(first, artist) and _exact_score(second, title))
+                or (_exact_score(first, title) and _exact_score(second, artist))):
+            return True
+    return False
 
 
 def item_score(query: str, item: dict[str, Any], artist_intent: bool) -> int:
@@ -48,7 +97,9 @@ def item_score(query: str, item: dict[str, Any], artist_intent: bool) -> int:
     for artist in artists:
         combined = set(canonical(title).split()) | set(canonical(artist).split())
         terms = set(query.split())
-        if terms and terms == combined and title_score < 98 and artist_score < 98:
+        if title_score < 98 and artist_score < 98 and (
+            (terms and terms == combined) or _combined_exact(query, title, artist)
+        ):
             return 120
         if terms <= combined and title_score < 75 and artist_score < 75:
             title_score = max(title_score, 80)
