@@ -87,3 +87,5 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   isolated. Library-only and native catalog listing labels differ. Artist to
   album/song review to artist to original search retains context, and no browse
   action plays music. CI WebKit and live read-only commissioning required.
+
+- Similar songs: exact scoped seed, explicit native source for library items, bounded read-only related-track call, same-instance results, failure isolation, nested review/back, no playback, live provider verification separate from CI.
