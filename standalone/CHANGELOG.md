@@ -1,3 +1,8 @@
+## 0.2.105 — Context-aware related song ranking
+
+- Preserve direct recommendations unchanged. In broader artist-based discovery, prioritize actual overlapping genre labels within the bounded native relations, without treating missing metadata as negative proof.
+- Avoid marked seasonal songs for unmarked seeds and alternate performances of the seed title. Keep seasonal suggestions for seasonal seeds and do not mistake the ordinary title Holiday for a seasonal recording. Maintain exact native identity and four-artist diversity.
+
 ## 0.2.104 — Broader song discovery with explicit relationship evidence
 
 - Preserve direct Music Assistant song recommendations. When fewer than eight are returned on Apple Music, supplement separately with up to twelve top songs by up to four natively related artists.
