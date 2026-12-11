@@ -315,7 +315,62 @@ GENRE_PARENT = {
     "indie rock": "rock", "alternative rock": "rock", "country rock": "rock",
     "blues rock": "rock", "acoustic folk": "folk", "smooth jazz": "jazz",
     "vocal jazz": "jazz", "cool jazz": "jazz", "latin jazz": "jazz",
+    "bebop": "jazz", "hard bop": "jazz", "modal jazz": "jazz",
+    "jazz fusion": "jazz", "piano jazz": "jazz", "traditional jazz": "jazz",
+    "classic soul": "soul", "neo soul": "soul", "southern soul": "soul",
+    "deep soul": "soul", "northern soul": "soul", "psychedelic soul": "soul",
+    "roots reggae": "reggae", "dub reggae": "reggae", "reggae fusion": "reggae",
+    "traditional folk": "folk", "contemporary folk": "folk", "indie folk": "folk",
+    "folk pop": "folk", "synth pop": "pop", "indie pop": "pop",
+    "dance pop": "pop", "traditional pop": "pop",
+    "classical crossover": "classical", "baroque": "classical",
+    "chamber music": "classical", "orchestral": "classical",
 }
+# Joint service categories provide family evidence, not a narrower verified style.
+GENRE_UMBRELLA = {"r b soul": {"rhythm and blues", "soul"},
+                  "hip hop rap": {"hip hop"}, "pop rock": {"pop", "rock"}}
+GENERIC_LABELS = {"music", "unknown", "other", "holiday", "christmas"}
+
+
+def genre_label_family(labels: list[str]) -> set[str]:
+    """Bounded explicit taxonomy normalization for comparative ranking."""
+    concepts = set()
+    for label in labels:
+        normalized = _words(label)
+        if not normalized or normalized in GENERIC_LABELS:
+            continue
+        if normalized in GENRE_UMBRELLA:
+            concepts.update(GENRE_UMBRELLA[normalized])
+            continue
+        facet = _concept("genre", normalized)
+        concept = facet["concept"] if facet else normalized
+        concepts.add(concept)
+        if parent := GENRE_PARENT.get(concept):
+            concepts.add(parent)
+    return concepts
+
+
+def genre_affinity(seed_labels: list[str], candidate_labels: list[str]) -> int:
+    """Metadata overlap is a ranking hint, not proof of acoustic similarity."""
+    seed = genre_label_family(seed_labels)
+    candidate = genre_label_family(candidate_labels)
+    if not seed or not candidate:
+        return 1
+    return 2 if seed & candidate else 0
+
+
+def seasonal_context(name: str, labels: list[str]) -> bool:
+    """Recognize explicit seasonal labels or unambiguous title phrases only."""
+    if any(_words(label) in {
+        "holiday", "christmas", "christmas music", "holiday music",
+        "halloween", "hanukkah", "seasonal",
+    } for label in labels):
+        return True
+    title = _words(name)
+    return any(_contains_phrase(title, phrase) for phrase in (
+        "christmas", "xmas", "santa claus", "jingle bells", "jingle bell",
+        "hanukkah", "halloween", "silent night", "o holy night",
+    ))
 
 
 def genre_metadata_plan(query: str, era_range: tuple[int, int] | None) -> dict[str, Any]:
@@ -328,9 +383,10 @@ def genre_metadata_plan(query: str, era_range: tuple[int, int] | None) -> dict[s
             "era": {"from": era_range[0], "to": era_range[1]} if era_range else None}
 
 
-def plan_album_rank(entry: dict[str, Any]) -> tuple[int, int]:
+def plan_album_rank(entry: dict[str, Any]) -> tuple[int, int, int]:
     evidence = entry["plan_evidence"]
-    return len(evidence["matched"]), len(evidence.get("supporting", []))
+    exact = sum(m["match"] == "exact" for m in evidence["matched"])
+    return len(evidence["matched"]), exact, len(evidence.get("supporting", []))
 
 
 def plan_album_evidence(plan: dict[str, Any], genres: list[str],
@@ -348,8 +404,16 @@ def plan_album_evidence(plan: dict[str, Any], genres: list[str],
                 matched.append({"kind": "genre", "value": value,
                                 "origin": "genre_metadata", "match": "exact", "phrase": label})
                 continue
+            child = next((g for g in genres
+                          if GENRE_PARENT.get(_words(g)) == facet["concept"]), None)
+            if child:
+                matched.append({"kind": "genre", "value": value, "origin": "genre_metadata",
+                                "match": "subgenre", "phrase": child})
+                continue
             parent = GENRE_PARENT.get(facet["concept"])
-            broad = next((g for g in genres if parent and _words(g) == parent), None)
+            broad = next((g for g in genres
+                          if (parent and _words(g) == parent)
+                          or facet["concept"] in GENRE_UMBRELLA.get(_words(g), set())), None)
             if broad:
                 supporting.append({"kind": "genre_family", "value": value,
                                    "origin": "genre_metadata", "phrase": broad})

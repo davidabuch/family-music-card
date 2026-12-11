@@ -1,3 +1,8 @@
+## 0.2.105 — Related song relevance and explicit genre hierarchy
+
+- Improve related-artist song discovery using shared genre-family metadata, excluding explicit seasonal recordings for nonseasonal seeds and repeated titles across suggestions. Preserve direct recommendations and original playback identities.
+- Recognize bounded subgenre relationships (including classic/neo soul and bebop) as narrower matching labels; keep combined service genre categories and broader genres separate from exact matches. Display separate evidence counts.
+
 ## 0.2.104 — Broader song discovery with explicit relationship evidence
 
 - Preserve direct Music Assistant song recommendations. When fewer than eight are returned on Apple Music, supplement separately with up to twelve top songs by up to four natively related artists.
