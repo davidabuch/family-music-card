@@ -1755,3 +1755,26 @@ def test_era_playlist_scope_and_relation_refusals_do_not_dispatch(monkeypatch):
             server.search_plan(query, "david", playlists=True, **kwargs)
     with pytest.raises(ValueError):
         server.search_plan(PLAN_QUERY, "david", source=APPLE, playlists=True)
+
+
+def test_era_playlist_provider_description_provenance_is_bounded_and_private(monkeypatch):
+    def command(name, **args):
+        assert name == "music/search" and args["providers"] == [APPLE]
+        return {"playlists": [
+            item("playlist", "pl.desc", APPLE, name="Jazz Dinner",
+                 metadata={"description": "<b>Relaxing</b> jazz from the seventies."}),
+            item("playlist", "pl.foreign", ALEXIS, name="Jazz Dinner",
+                 metadata={"description": "Relaxing jazz from the seventies"}),
+            item("playlist", "pl.bad", APPLE, name="Not Jazz Dinner",
+                 metadata={"description": "Relaxing jazz from the seventies"}),
+        ]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_plan("relaxing jazz from 1970s for dinner", "david", "apple",
+                              source=APPLE, playlists=True)
+    assert data["catalog"]["description_count"] == 2
+    assert len(data["items"]) == 2
+    assert not data["items"][0]["context_evidence"]["missing"]
+    assert any(m["origin"] == "description" for m in data["items"][0]["context_evidence"]["matched"])
+    assert all("_context_description" not in x for x in data["items"])
+    assert data["items"][1]["context_evidence"]["missing"] == [{"kind": "genre", "value": "jazz"}]

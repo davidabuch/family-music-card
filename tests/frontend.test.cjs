@@ -1485,3 +1485,15 @@ test('era playlist mode rejects foreign URI and preserves title-only period prov
   await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture",playlists:true})');
   assert.equal(run('state.searchResults.status'),"request_failed");
 });
+
+
+test('provider description matches are identified separately from title evidence',()=>{
+  const {run}=standalone();
+  const markup=run(`contextEvidenceMarkup({context_evidence:{
+    matched:[{value:"relaxing",origin:"description",match:"alias",phrase:"mellow"},
+      {value:"1970–1979",origin:"description",match:"alias",phrase:"seventies"}],
+    missing:[{value:"dinner party"}]}})`);
+  assert.match(markup,/relaxing \(provider description: mellow\)/);
+  assert.match(markup,/1970–1979 \(provider description: seventies\)/);
+  assert.match(markup,/Unconfirmed: dinner party/);
+});

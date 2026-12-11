@@ -330,3 +330,23 @@ def test_context_specific_soft_classical_title_alias_is_not_audio_evidence():
     assert not evidence["missing"]
     assert next(m for m in evidence["matched"] if m["kind"] == "mood")["origin"] == "title"
     assert context_search.context_evidence(intent, "Classical Music for Studying")["missing"]
+
+
+def test_provider_description_fills_only_missing_facets_without_overriding_title():
+    intent = context_search.interpret_context("relaxing jazz for dinner")
+    intent["era"] = {"from": 1970, "to": 1979}
+    rows = [
+        {"name": "Jazz Dinner", "_context_description": "Relaxing classics from the seventies"},
+        {"name": "Not Jazz Dinner", "_context_description": "Relaxing jazz from the 1970s"},
+        {"name": "Jazz Dinner 1980s", "_context_description": "Relaxing jazz from the 1970s"},
+        {"name": "Jazz Dinner", "_context_description": "Relaxing jazz artist born in 1975"},
+    ]
+    context_search.rank_context(rows, intent)
+    assert not rows[0]["context_evidence"]["missing"]
+    assert {m["kind"]: m["origin"] for m in rows[0]["context_evidence"]["matched"]} == {
+        "genre": "title", "mood": "description", "occasion": "title", "era": "description",
+    }
+    assert rows[1]["context_evidence"]["missing"] == [{"kind": "era", "value": "1970–1979"}]
+    assert rows[2]["context_evidence"]["missing"] == [{"kind": "genre", "value": "jazz"}]
+    assert rows[-1]["context_conflicts"] == ["Title names a different period"]
+    assert rows[-1]["context_evidence"]["missing"] == [{"kind": "era", "value": "1970–1979"}]

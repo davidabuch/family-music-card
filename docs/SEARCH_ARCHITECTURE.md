@@ -267,3 +267,16 @@ Title evidence includes explicit period labels; conflicting periods and seasonal
 titles are demoted and visibly marked. No playlist title proves the individual
 tracks' recording years or acoustic features. Album evidence and the shared-library
 route are unchanged. Playlist review precedes explicit playback.
+
+
+## Provider description context evidence
+
+Music Assistant 2.10.16 Apple playlist parsing retains native description text;
+Spotify playlist parsing does not. Use bounded sanitized description only for
+verified exact-source playlist catalog rows. Fill missing contextual facets,
+respect negative titles, allow explicit description decade mentions only as
+description evidence, not verified track dates. Keep title conflicts visible,
+preserve original retrieval budgets, and return extracted facet evidence only.
+MA global search selects a unique instance per streaming domain before applying
+explicit account filters; non-selected accounts can return empty despite
+successful native browse. No cross-account substitution is permitted.

@@ -145,3 +145,11 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   release years, conflicting title periods and explicit seasonal context; do not
   infer track dates, mood or suitability. Preserve original album path, literal
   escape, stale-response protection and explicit review before playback.
+
+
+- Provider description context: use only bounded description text already returned
+  for the verified native playlist. Fill missing facets, preserve title/category
+  evidence and explicit negative-title protection; description decade mention
+  may support a decade request, never an individual recording year. Conflicting
+  title periods remain disqualifying for full evidence. Show description origin
+  distinctly, no raw description transmission or extra provider calls.

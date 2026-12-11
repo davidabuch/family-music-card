@@ -174,12 +174,17 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     return False
 
 
+def _negative_facet(facet: dict[str, str], text: str) -> bool:
+    aliases = LEXICONS[facet["kind"]][facet["concept"]]
+    return any(_contains_phrase(text, negation + " " + alias)
+               for negation in NEGATIVE - {"only"} for alias in aliases)
+
+
 def _match_facet(facet: dict[str, str], title: str, category: str) -> dict[str, str] | None:
     aliases = LEXICONS[facet["kind"]][facet["concept"]]
     exact = facet["value"]
     # A direct negative title is not repaired by a broader category name.
-    if any(_contains_phrase(title, negation + " " + alias)
-           for negation in NEGATIVE - {"only"} for alias in aliases):
+    if _negative_facet(facet, title):
         return None
     # Title evidence beats selected category evidence. Exact phrase beats alias.
     for origin, value in (("title", title), ("category", category)):
@@ -255,7 +260,8 @@ def combined_context_evidence(intent: dict[str, Any], name: str,
     }
 
 
-def _playlist_period_evidence(name: str, era: dict[str, int]) -> tuple[dict | None, bool]:
+def _playlist_period_evidence(name: str, era: dict[str, int],
+                              decade_only: bool = False) -> tuple[dict | None, bool]:
     """An explicit title period is a curator label, not track-year evidence."""
     tokens = re.findall(
         r"(?<!\w)(?:(?:18|19|20)\d{2}(?:[’']?s)?|[5-9]0[’']?s|"
@@ -267,7 +273,7 @@ def _playlist_period_evidence(name: str, era: dict[str, int]) -> tuple[dict | No
         # _decade_text also accepts explicit four-digit single years.
         decade = normalized.endswith("s")
         start = int(normalized.rstrip("s"))
-        if decade and start % 10:
+        if (decade and start % 10) or (decade_only and not decade):
             continue
         ranges.append((start, start + 9 if decade else start, token))
     low, high = era["from"], era["to"]
@@ -292,12 +298,36 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
         else:
             entry["context_evidence"] = context_evidence(intent, entry["name"], category)
 
+        description = _words(entry.get("_context_description", ""))
+        if description:
+            # Keep positive title or observed category evidence. Fill only missing
+            # facets using actual returned text; a negative title takes priority.
+            evidence = entry["context_evidence"]
+            matches = {m["kind"]: m for m in evidence["matched"]}
+            for facet in intent["facets"]:
+                if facet["kind"] in matches or _negative_facet(facet, _words(entry["name"])):
+                    continue
+                match = _match_facet(facet, description, "")
+                if match:
+                    matches[facet["kind"]] = {**match, "origin": "description"}
+            evidence["matched"] = [matches[f["kind"]] for f in intent["facets"]
+                                   if f["kind"] in matches]
+            evidence["missing"] = [{"kind": f["kind"], "value": f["value"]}
+                                   for f in intent["facets"] if f["kind"] not in matches]
         conflicts = []
         if seasonal_context(entry["name"], [], category):
             conflicts.append("Explicit seasonal title or category")
         era = intent.get("era")
         if era:
             evidence, conflicting = _playlist_period_evidence(entry["name"], era)
+            if not evidence and not conflicting and era["to"] - era["from"] == 9:
+                # A description can mention a decade, but isolated years can
+                # refer to unrelated artist history. Never infer recording dates.
+                described, _ = _playlist_period_evidence(
+                    entry.get("_context_description", ""), era, decade_only=True,
+                )
+                if described:
+                    evidence = {**described, "origin": "description"}
             if evidence:
                 entry["context_evidence"]["matched"].append(evidence)
             else:
@@ -312,7 +342,7 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
         else:
             entry.pop("context_conflicts", None)
 
-    def key(entry: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
+    def key(entry: dict[str, Any]) -> tuple[int, int, int, int, int, int, int]:
         matched = entry["context_evidence"]["matched"]
         return (
             int(not entry.get("context_conflicts")),
@@ -320,6 +350,7 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
             int(any(m["kind"] == "era" for m in matched)),
             sum(m["origin"] == "title" for m in matched),
             sum(m["origin"] == "title" and m["match"] == "exact" for m in matched),
+            sum(m["origin"] == "description" for m in matched),
             sum(m["match"] == "exact" for m in matched),
         )
 

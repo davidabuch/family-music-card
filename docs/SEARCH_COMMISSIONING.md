@@ -394,3 +394,30 @@ returned zero on that replay, unresolved account coverage. New candidate offers
 explicit playlist path for combined context-era requests, conservative title
 period evidence, seasonal/period demotion and bounded soft/gentle title aliases.
 No credentials, MA settings or playback mutations. CI and live replay pending.
+
+
+## 0.2.108 release and 0.2.109 candidate (2026-12-11)
+
+PR #160 head 786655342e52075deff4b9e330bf9f63b76b11d6 CI 48889046523
+success; main 869754bf11bf83626190735041b806fbea023c59 CI 48889358817 success,
+identical tree fc71b86555bf259aab435e5ec0ce78bf9e3b3864. 475 Python +16 subtests,
+84 frontend, Ruff, WebKit. Initial era tie-break test corrected in implementation.
+Supervisor app-only update while 18 players idle; /api/info, /api/health, index,
+JS and worker confirmed 0.2.108. Live playlist mode N05 43 candidates/17 period
+title evidence/9 conflicts, N06 35/20/15, N07 46/6/5; all three zero complete
+facets and zero foreign results. Title evidence only. Compared with album
+counts 3/10/0. Original E01–E18 replay 0.2.107 17 intended top, Aba preserved
+with ABBA suggestion. R01–R04 counts 9/10/10/8, all exact David Apple; R05–R08
+1+12 each. Shared G01–G08 counts 69/8/0/100/37/14/8/0; exact evidence
+69/0/0/24/14/14/5/0; G02 eight broader, G05 23 broader, G07 three broader.
+P01–P06 native album replay 11/0/2/0/2/0. Kaelah's exact Spotify catalog returns
+empty, but category browse has 50 categories; C04 combined 75 candidates,
+C06 45, C08 84 with six full facets; C02 no matching category combination.
+Verified MA 2.10.16 tagged controller.py search lines 507–530 and
+get_unique_providers lines 2083–2108: global search deduplicates streaming
+domains before applying instance filter. Account browse succeeds; no account
+substitution or credential changes. Upstream Apple parsers.py lines 344–345
+sets metadata.description; Spotify parsers.py 198–230 does not set playlist
+description. Candidate adds bounded same-source description evidence without
+extra calls or transmitting raw descriptions. CI/live verification pending.
+Actual iPhone and audio not run.
