@@ -29,12 +29,14 @@ from xml.etree import ElementTree
 
 try:
     from standalone.context_search import (
+        genre_affinity,
         genre_metadata_plan,
         interpret_context,
         interpret_plan,
         plan_album_evidence,
         plan_album_rank,
         rank_context,
+        seasonal_context,
         select_context_categories,
     )
     from standalone.search_engine import (
@@ -48,12 +50,14 @@ try:
     from standalone.temporary_groups import Observation, TemporaryGroups
 except ModuleNotFoundError:  # Direct execution inside the standalone App image.
     from context_search import (
+        genre_affinity,
         genre_metadata_plan,
         interpret_context,
         interpret_plan,
         plan_album_evidence,
         plan_album_rank,
         rank_context,
+        seasonal_context,
         select_context_categories,
     )
     from search_engine import (
@@ -96,7 +100,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.105"
+APP_VERSION = "0.2.106"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1520,11 +1524,14 @@ def search_curated(query: str, profile: str = "all", provider: str = "all",
 
 
 def _genre_evidence_summary(items: list[dict[str, Any]]) -> dict[str, int]:
-    exact = sum(any(m["kind"] == "genre" for m in i["plan_evidence"]["matched"])
-                for i in items)
+    exact = sum(any(m["kind"] == "genre" and m["match"] == "exact"
+                    for m in i["plan_evidence"]["matched"]) for i in items)
+    subgenre = sum(any(m["kind"] == "genre" and m["match"] == "subgenre"
+                       for m in i["plan_evidence"]["matched"]) for i in items)
     broader = sum(not any(m["kind"] == "genre" for m in i["plan_evidence"]["matched"])
                   and bool(i["plan_evidence"]["supporting"]) for i in items)
-    return {"exact": exact, "broader": broader, "unconfirmed": len(items) - exact - broader}
+    return {"exact": exact, "subgenre": subgenre, "broader": broader,
+            "unconfirmed": len(items) - exact - subgenre - broader}
 
 
 def search_genre(query: str, profile: str = "all", provider: str = "all",
@@ -1559,7 +1566,7 @@ def search_genre(query: str, profile: str = "all", provider: str = "all",
         "profile": profile, "provider": provider, "sources": sources,
         "source": None, "catalog": None, "unique_count": 0,
         "library_supported": profile == provider == "all",
-        "evidence_summary": {"exact": 0, "broader": 0, "unconfirmed": 0},
+        "evidence_summary": {"exact": 0, "subgenre": 0, "broader": 0, "unconfirmed": 0},
     }
     if source:
         choice = next((s for s in sources if s["id"] == source), None)
@@ -1918,22 +1925,15 @@ def _discovery_title_key(item: dict[str, Any]) -> tuple[str, tuple[str, ...]] | 
     return (name, artists) if name and artists else None
 
 
-def _discovery_genre_labels(raw: dict[str, Any]) -> set[str]:
-    """Use actual item labels as positive ranking evidence, not audio features."""
-    return {canonical(label) for label in _plan_genre_labels(raw)} - {
-        "", "music", "unknown", "other", "uncategorized",
-    }
+def _discovery_title_token(item: dict[str, Any]) -> str:
+    # Ignore spacing variants for supplemental suggestion diversity only.
+    return canonical(item.get("name")).replace(" ", "")
 
 
-def _discovery_seasonal(raw: dict[str, Any]) -> bool:
-    """Conservative context markers; an ordinary title 'Holiday' is not enough."""
-    seasonal = r"\b(?:christmas|xmas|hanukkah|chanukah|kwanzaa|santa claus|jingle bells?)\b"
-    if any(re.search(seasonal, label) or re.search(r"\bholidays?\b", label)
-           for label in _discovery_genre_labels(raw)):
-        return True
+def _song_seasonal(raw: dict[str, Any]) -> bool:
     album = raw.get("album")
-    names = [raw.get("name"), album.get("name") if isinstance(album, dict) else None]
-    return any(re.search(seasonal, canonical(name)) for name in names if name)
+    return seasonal_context(str(raw.get("name") or ""), _plan_genre_labels(raw),
+                            str(album.get("name") or "") if isinstance(album, dict) else "")
 
 
 def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
@@ -1952,9 +1952,6 @@ def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
     if time.monotonic() >= deadline:
         result["related_status"] = "limited"
         return
-    seed_labels = _discovery_genre_labels(raw)
-    seed_seasonal = _discovery_seasonal(raw)
-    seed_title = canonical(result["selected"].get("name"))
     try:
         anchor = _song_relation_anchor(raw, source)
         if not anchor:
@@ -1974,6 +1971,8 @@ def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
     except (MAError, TimeoutError, ValueError, OSError):
         result["related_status"] = "request_failed"
         return
+    seed_genres = _plan_genre_labels(raw)
+    seed_seasonal = _song_seasonal(raw)
     related = []
     seen_artists = {anchor["uri"]}
     for row in artists[:25]:
@@ -1983,22 +1982,24 @@ def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
                 or not entry.get("name") or entry["uri"] in seen_artists):
             continue
         seen_artists.add(entry["uri"])
-        related.append((bool(seed_labels & _discovery_genre_labels(row)), entry))
-    # Stable positive genre evidence within the native related artist list.
-    # Missing metadata is not evidence of an unrelated artist.
-    related.sort(key=lambda pair: pair[0], reverse=True)
+        related.append(entry)
+        entry["native_genres"] = _plan_genre_labels(row)
+    related.sort(key=lambda a: genre_affinity(seed_genres, a["native_genres"]), reverse=True)
+    related = related[:4]
 
     # Top-track listings are a native artist relation, not acoustic similarity.
     # The upstream controller can resolve rows to library equivalents. Only
     # accept one verified mapping to the selected account, retaining its URI.
     seen = {chosen, result["selected"]["uri"], *(i["uri"] for i in result["tracks"])}
-    titles = {key for item in [result["selected"], *result["tracks"]]
-              if (key := _discovery_title_key(item))}
+    # For discovery only, avoid repeated compositions/title variants even
+    # when different artists or credit aliases prevent identity comparison.
+    # Do not merge these recordings or change any direct result.
+    titles = {_discovery_title_token(item) for item in [result["selected"], *result["tracks"]]}
     groups = []
-    for _, artist in related[:4]:
+    for artist in related:
         provenance = {"uri": artist["uri"], "name": artist["name"]}
         section = {**provenance, "status": "skipped_budget", "count": 0,
-                   "seasonal_omitted": 0, "seed_title_omitted": 0, "genre_overlap": 0}
+                   "seasonal_excluded": 0, "repeated_title_excluded": 0}
         result["related_sections"].append(section)
         if time.monotonic() >= deadline:
             continue
@@ -2010,35 +2011,31 @@ def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
             )
             if not isinstance(rows, list):
                 raise MAError("Unexpected related artist song listing")
+            group = []
             candidates = []
             for row in rows[:50]:
                 track = _detail_item(row, source, "track")
                 if (not track or track["search_availability"] != "reported_available"
-                        or not track.get("name") or track["uri"] in seen):
+                        or not _discovery_title_key(track) or track["uri"] in seen):
                     continue
-                key = _discovery_title_key(track)
-                if not key or key in titles:
+                labels = _plan_genre_labels(row)
+                seasonal = _song_seasonal(row)
+                if not seed_seasonal and seasonal:
+                    section["seasonal_excluded"] += 1
                     continue
-                # Broader discovery should offer new songs, not other
-                # performances of the seed title or seasonal top-chart drift.
-                if key[0] == seed_title:
-                    section["seed_title_omitted"] += 1
+                affinity = genre_affinity(seed_genres, labels)
+                candidates.append((seed_seasonal and seasonal, affinity, track))
+            candidates.sort(key=lambda pair: pair[:2], reverse=True)
+            for seasonal_match, affinity, track in candidates:
+                title = _discovery_title_token(track)
+                if title in titles or track["uri"] in seen:
+                    section["repeated_title_excluded"] += 1
                     continue
-                seasonal = _discovery_seasonal(row)
-                if seasonal and not seed_seasonal:
-                    section["seasonal_omitted"] += 1
-                    continue
-                overlap = bool(seed_labels & _discovery_genre_labels(row))
-                candidates.append((seed_seasonal and seasonal, overlap, track, key))
-            candidates.sort(key=lambda candidate: candidate[:2], reverse=True)
-            group = []
-            for _, overlap, track, key in candidates:
-                if track["uri"] in seen or key in titles:
-                    continue
-                group.append({**track, "recommendation_artist": provenance})
+                group.append({**track, "recommendation_artist": provenance,
+                              "recommendation_genre_overlap": affinity == 2,
+                              "recommendation_seasonal_match": seasonal_match})
                 seen.add(track["uri"])
-                titles.add(key)
-                section["genre_overlap"] += int(overlap)
+                titles.add(title)
                 if len(group) == 3:
                     break
             groups.append(group)
@@ -2047,8 +2044,12 @@ def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
         except (MAError, TimeoutError, ValueError, OSError):
             section["status"] = "request_failed"
     # Interleave top songs by artist so a single performer does not dominate.
-    result["related_tracks"] = [entry for row in zip_longest(*groups)
-                                for entry in row if entry is not None]
+    interleaved = [entry for row in zip_longest(*groups) for entry in row if entry is not None]
+    # Favor shared genre metadata while keeping round-robin order on ties.
+    result["related_tracks"] = sorted(
+        interleaved, key=lambda entry: (entry["recommendation_seasonal_match"],
+                                        entry["recommendation_genre_overlap"]), reverse=True,
+    )
     states = {s["status"] for s in result["related_sections"]}
     result["related_status"] = (
         "limited" if states & {"skipped_budget", "request_failed"} and result["related_tracks"]

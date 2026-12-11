@@ -243,3 +243,34 @@ def test_plan_rank_exact_before_broader_before_unconfirmed():
                                  ("exact", ["Classic Rock"]), ("unknown2", ["Classical"])]]
     rows.sort(key=context_search.plan_album_rank, reverse=True)
     assert [r["name"] for r in rows] == ["exact", "broad", "unknown", "unknown2"]
+
+
+@pytest.mark.parametrize(("query", "label", "match"), [
+    ("soul", "Neo Soul", "subgenre"),
+    ("soul", "Classic Soul", "subgenre"),
+    ("jazz", "Bebop", "subgenre"),
+    ("classic rock", "Rock", None),
+    ("classic rock", "Hard Rock", None),
+    ("soul", "R&B/Soul", None),
+    ("soul", "Soulful Pop", None),
+])
+def test_genre_hierarchy_does_not_promote_siblings_or_umbrella(query, label, match):
+    plan = context_search.genre_metadata_plan(query, None)
+    evidence = context_search.plan_album_evidence(plan, [label], None, False)
+    assert (evidence["matched"][0]["match"] if evidence["matched"] else None) == match
+    if query == "soul" and label == "R&B/Soul":
+        assert evidence["supporting"][0]["phrase"] == label
+        assert evidence["missing"] == [{"kind": "genre", "value": "soul"}]
+
+
+def test_recommendation_genre_affinity_and_explicit_seasonal_context():
+    assert context_search.genre_affinity(["Jazz", "Music"], ["Bebop"]) == 2
+    assert context_search.genre_affinity(["Rock"], ["Classic Rock"]) == 2
+    assert context_search.genre_affinity(["Jazz"], ["Children's Music"]) == 0
+    assert context_search.genre_affinity(["Music"], ["Pop"]) == 1
+    assert context_search.genre_affinity(["Jazz"], []) == 1
+    assert context_search.seasonal_context("A Song", ["Holiday"])
+    assert context_search.seasonal_context("Jingle Bell Rock", [])
+    assert context_search.seasonal_context("Christmas Song", [])
+    assert not context_search.seasonal_context("Holiday", ["Rock"])
+    assert not context_search.seasonal_context("Winter Song", ["Folk"])
