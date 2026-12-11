@@ -312,11 +312,12 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
         else:
             entry.pop("context_conflicts", None)
 
-    def key(entry: dict[str, Any]) -> tuple[int, int, int, int, int]:
+    def key(entry: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
         matched = entry["context_evidence"]["matched"]
         return (
             int(not entry.get("context_conflicts")),
             len(matched),
+            int(any(m["kind"] == "era" for m in matched)),
             sum(m["origin"] == "title" for m in matched),
             sum(m["origin"] == "title" and m["match"] == "exact" for m in matched),
             sum(m["match"] == "exact" for m in matched),
