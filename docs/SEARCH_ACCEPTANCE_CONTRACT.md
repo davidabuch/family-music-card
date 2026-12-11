@@ -127,3 +127,12 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
 - Related song relevance: direct list is untouched. For broader discovery, prefer positive overlapping reported genre labels (excluding generic Music/unknown labels) within existing bounded native artist/song candidates, with stable provider order on ties. Omit the seed's normalized title across artist performances and explicit seasonal-context markers in candidate metadata/title/album for unmarked seeds; seasonal seeds may retain and prioritize seasonal tracks. Ordinary title Holiday alone is insufficient. These are conservative discovery policies, not proof of acoustic similarity, recording identity or complete genre coverage. Expose omission counts, preserve selected-source identities, request cap, deadline and artist interleaving.
 
 - Genre hierarchy: explicit known subgenres can satisfy a broader genre request with distinct subgenre evidence, combined service categories provide broader support only, sibling genres do not verify a narrower request. Preserve original genre/era/relationship facets. Related-song ranking uses genre-family metadata affinity without asserting song-level similarity; omit repeated canonical titles in supplemental results only. Preserve original seasonal-context checks including album titles and seasonal-seed priority. Exact native identities, source scope, request budget, explicit review and playback unchanged.
+
+
+- Conversational discovery: bounded prefixes and decade aliases only within recognized
+  intent, preserve literal search escape and original plan query, explicit native
+  source choice, no invented genre for context-only era. Explicit related songs
+  use verified exact-account album editions and track parent mappings, at most
+  two albums and ten tracks per album per related artist within the existing
+  deadline; reported album release year is not original recording year.
+  Comparative mood refinements remain explicit and unverified; no acoustic claim.

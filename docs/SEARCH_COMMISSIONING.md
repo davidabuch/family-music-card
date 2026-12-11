@@ -351,3 +351,21 @@ PR #155 head 66a279fb569dd7fc3d306fd78c3be328220a213f CI 48685585704; main 42d58
 Original #156 merged as 0.2.105 at 3454db78712b12f11bfc9da8d8829c446810698f, tree 18dcd0512b32bd0850d7ab5b090f19c70d7114ef, head 6a7baafba8d67a374e804177b31d48e120029cb6. Its prior CI 48686517250 passed. Overlapping #157 was closed; consolidation commit e136f7c58b3af84afa7bfe2ea239938551ef94a3 was not part of the merged release. Preserve actual 0.2.105 seasonal fix and add explicit genre hierarchy, distinct evidence counts, family-affinity ranking and broader title diversity as 0.2.106. Fresh candidate/main CI and live replay required. Physical iPhone/audio NOT RUN.
 
 Live 0.2.105 intermediate replay: four Apple seeds each retain one direct plus 12 supplemental songs. Dreams and Billie Jean seasonal drift removed; Take Five seed-title excluded and Oscar Peterson replaces Fred Mollin. Remaining equivalent title spellings Strange Meadowlark / Strange Meadow Lark motivate compact normalized title comparison in supplemental diversity. Restore original context regression with distinct synthetic titles and new diversity assertions.
+
+
+## 0.2.106 live replay and 0.2.107 candidate (2026-12-10)
+
+Main 34deee9d5a34e2510979a47ecf54a0f90c5f5f9c; post-merge Validate green.
+Supervisor and /api/info and /api/health verified 0.2.106; MA 2.10.16 running,
+18 visible players (previously 19), Oliver's Room playing. No playback or configuration
+changes. Apple seeds 635770202, 202272624, 269573364, 157427932 each returned one
+direct plus 12 supplemental tracks, four related artists, all 48 supplemental
+genre-family overlap flags true; 19 seasonal and six repeated-title candidates
+excluded in aggregate. Native David Apple genre replay: Soul artists 36 (14
+broader, 22 unconfirmed), Jazz tracks 33 (10 exact, 23 unconfirmed), Classic Rock
+albums 38 (32 broader, six unconfirmed), Classical tracks 35 (22 exact, 13
+unconfirmed), Bossa Nova tracks 34 (14 exact, 20 unconfirmed). No observed
+subgenre-only sample; deterministic tests cover explicit hierarchy. This is
+metadata, not acoustic evidence. Spotify comparison and actual iPhone/audio remain
+pending. Candidate addresses conversational period/phrase and related-track gaps;
+CI and deployment/live replay pending. Defer disruptive update during bedtime playback.

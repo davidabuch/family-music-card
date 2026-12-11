@@ -100,7 +100,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.106"
+APP_VERSION = "0.2.107"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -2166,10 +2166,67 @@ def _plan_genre_labels(raw: dict[str, Any]) -> list[str]:
             if isinstance(g, str) and 0 < len(g.strip()) <= 160]
 
 
+def _plan_tracks_from_albums(albums: list[dict[str, Any]], source: str,
+                             plan: dict[str, Any], deadline: float,
+                             section: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+    """Read at most two verified album editions per related artist."""
+    tracks = []
+    limited = len(albums) > 2
+    section["album_lists_read"] = 0
+    section["album_lists_failed"] = 0
+    for album in albums[:2]:
+        if time.monotonic() >= deadline:
+            limited = True
+            break
+        album_id = album["uri"].rsplit("/", 1)[-1]
+        try:
+            rows = client.command(
+                "music/albums/album_tracks", item_id=album_id,
+                provider_instance_id_or_domain=source, in_library_only=False,
+            )
+            if not isinstance(rows, list):
+                raise MAError("Unexpected related album track list")
+            section["album_lists_read"] += 1
+            limited = limited or len(rows) > 10
+            for raw in rows[:10]:
+                entry = _detail_item(raw, source, "track")
+                if not entry or entry["search_availability"] == "reported_unavailable":
+                    limited = True
+                    continue
+                parent = raw.get("album")
+                if not isinstance(parent, dict):
+                    limited = True
+                    continue
+                native_parent = parent.get("uri") in (
+                    album["uri"], _detail_uri(source.split("--")[0], "album", album_id),
+                )
+                mapped_parent = any(m["item_id"] == album_id
+                                    for m in _detail_mappings(parent, source))
+                if not (native_parent or mapped_parent):
+                    limited = True
+                    continue
+                evidence = plan_album_evidence(
+                    plan, _plan_genre_labels(raw), album.get("year"), related=True,
+                )
+                for match in evidence["matched"]:
+                    if match["kind"] == "era":
+                        match["origin"] = "album_release_year"
+                entry["plan_evidence"] = evidence
+                entry["plan_album"] = {
+                    "uri": album["uri"], "name": album["name"], "year": album.get("year"),
+                }
+                tracks.append(entry)
+        except (MAError, TimeoutError, ValueError, OSError):
+            section["album_lists_failed"] += 1
+            limited = True
+    return tracks, limited
+
+
 def _plan_related_albums(result: dict[str, Any], source: str, seed: str,
                          profile: str, provider: str, deadline: float) -> None:
-    """Native seed relation, then bounded exact-source album listings."""
+    """Native seed relation, bounded album listings and optional verified tracks."""
     plan = result["plan"]
+    track_route = plan["route"] == "related_tracks"
     seed_source, kind, _ = _detail_route(seed, profile, provider)
     if seed_source != source or kind != "artist":
         raise ValueError("Seed must be an exact artist in the selected source")
@@ -2218,10 +2275,16 @@ def _plan_related_albums(result: dict[str, Any], source: str, seed: str,
                 candidates = filtered["albums"]
                 for key in ("unknown_year", "outside_era", "other_release"):
                     section[key] = filtered["era"][key]
-            for entry in candidates:
-                entry["plan_evidence"] = plan_album_evidence(
-                    plan, entry["native_genres"], entry.get("year"), related=True,
+            if track_route:
+                candidates, track_limited = _plan_tracks_from_albums(
+                    candidates, source, plan, deadline, section,
                 )
+                omitted = omitted or track_limited
+            for entry in candidates:
+                if not track_route:
+                    entry["plan_evidence"] = plan_album_evidence(
+                        plan, entry["native_genres"], entry.get("year"), related=True,
+                    )
                 existing = entries.setdefault(entry["uri"], {**entry, "related_artists": []})
                 existing["related_artists"].append({"uri": artist["uri"], "name": artist["name"]})
             section["count"] = len(candidates)
@@ -2243,7 +2306,8 @@ def _plan_related_albums(result: dict[str, Any], source: str, seed: str,
 
 
 def _plan_catalog_terms(plan: dict[str, Any], source: str) -> list[str]:
-    genre = next(f["concept"] for f in plan["facets"] if f["kind"] == "genre")
+    genre = next((f["concept"] for f in plan["facets"] if f["kind"] == "genre"), None)
+    genre = genre or " ".join(f["concept"] for f in plan["facets"])
     era = plan["era"]
     period = str(era["from"]) + ("s" if era["to"] != era["from"] else "")
     # Spotify's documented year field applies to albums; genre: does not.
@@ -2268,7 +2332,8 @@ def _plan_catalog_items(result: dict[str, Any], source: str,
     """Bounded exact-account media retrieval; metadata, not phrases, is evidence."""
     plan = result["plan"]
     era = plan["era"]
-    genre = next(f["concept"] for f in plan["facets"] if f["kind"] == "genre")
+    genre = next((f["concept"] for f in plan["facets"] if f["kind"] == "genre"), None)
+    genre = genre or " ".join(f["concept"] for f in plan["facets"])
     label = {"artists": "artists", "albums": "albums", "tracks": "songs"}[kind]
     media_type = kind[:-1]
     terms = _plan_catalog_terms(plan, source) if era else [f"{genre} {label}", genre]
@@ -2390,6 +2455,9 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
     if plan["state"] != "structured":
         return result
     if plan["route"] == "library_genre_era":
+        result["library_supported"] = result["library_supported"] and any(
+            f["kind"] == "genre" for f in plan["facets"]
+        )
         if seed or (library and source) or (genre_id and not library):
             raise ValueError("Choose either a native album catalog or the shared library")
         result["sources"] = [{**s, "supported": True} for s in sources]
