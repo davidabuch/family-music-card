@@ -1708,3 +1708,50 @@ def test_context_era_without_genre_never_invents_taxonomy(monkeypatch):
     assert server._plan_catalog_terms(data["plan"], APPLE) == [
         "dinner party albums 1970s", "dinner party 1970s", "dinner party",
     ]
+
+
+def test_era_playlist_mode_uses_bounded_exact_source_and_title_evidence(monkeypatch):
+    calls = []
+    query = "find upbeat 80s pop for driving"
+
+    def command(name, **args):
+        calls.append((name, args))
+        return {"playlists": [
+            item("playlist", "pl.good", APPLE, name="80s Upbeat Pop Road Trip"),
+            item("playlist", "pl.partial", APPLE, name="Pop Road Trip"),
+            item("playlist", "pl.wrong", APPLE, name="90s Upbeat Pop Road Trip"),
+            item("playlist", "pl.season", APPLE, name="80s Upbeat Pop Christmas Road Trip"),
+            item("playlist", "pl.foreign", ALEXIS, name="80s Upbeat Pop Road Trip"),
+            item("playlist", "ra.station", APPLE, name="80s Upbeat Pop Road Trip"),
+            item("playlist", "pl.library", APPLE, uri="library://playlist/9"),
+        ]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_plan(query, "david", "apple", source=APPLE, playlists=True)
+    assert data["playlist_mode"] and data["status"] == "limited"
+    assert len(calls) == 3
+    assert all(name == "music/search" and args["media_types"] == ["playlist"]
+               and args["providers"] == [APPLE] and args["limit"] == 20
+               for name, args in calls)
+    assert [args["search_query"] for _, args in calls] == [
+        query, "80s pop upbeat road trip", "1980s pop",
+    ]
+    assert [x["uri"] for x in data["items"][:2]] == [
+        f"{APPLE}://playlist/pl.good", f"{APPLE}://playlist/pl.partial",
+    ]
+    assert len(data["items"]) == 4
+    assert not data["items"][0]["context_evidence"]["missing"]
+    assert not data["items"][0].get("year")
+    assert all(x.get("context_conflicts") for x in data["items"][2:])
+
+
+def test_era_playlist_scope_and_relation_refusals_do_not_dispatch(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No implicit catalog call"))
+    query = "music from 1970s for dinner"
+    for kwargs in ({}, {"source": ALEXIS}, {"source": APPLE, "library": True},
+                   {"source": APPLE, "seed": f"{APPLE}://artist/1"}):
+        with pytest.raises(ValueError):
+            server.search_plan(query, "david", playlists=True, **kwargs)
+    with pytest.raises(ValueError):
+        server.search_plan(PLAN_QUERY, "david", source=APPLE, playlists=True)

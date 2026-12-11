@@ -136,3 +136,12 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   two albums and ten tracks per album per related artist within the existing
   deadline; reported album release year is not original recording year.
   Comparative mood refinements remain explicit and unverified; no acoustic claim.
+
+
+- Context-era playlist alternative: explicit account and media path selection, at
+  most three distinct original-first playlist-only queries within the existing
+  deadline. Native account identity and exact query provenance, no stations or
+  library substitution. Report title period evidence separately from album
+  release years, conflicting title periods and explicit seasonal context; do not
+  infer track dates, mood or suitability. Preserve original album path, literal
+  escape, stale-response protection and explicit review before playback.

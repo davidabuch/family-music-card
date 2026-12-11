@@ -33,7 +33,9 @@ GENRES.update({
 MOODS = {
     "relaxing": ("relaxing", "relaxed", "relax", "chill", "chilled", "chillout",
                  "chill out", "calm", "calming", "mellow", "easy listening",
-                 "easy jazz", "unwind", "peaceful", "soothing"),
+                 "easy jazz", "unwind", "peaceful", "soothing",
+                 "soft classical", "gentle classical", "gentle guitar", "gentle piano",
+                 "soft piano", "soft jazz"),
     "upbeat": ("upbeat", "energetic", "high energy", "lively", "feel good"),
     "sleepy": ("sleepy", "dreamy", "drowsy"),
     "romantic": ("romantic", "romance", "love songs"),
@@ -210,7 +212,7 @@ def context_evidence(intent: dict[str, Any], name: str,
 def select_context_categories(categories: list[dict[str, Any]],
                               limit: int = 3) -> list[dict[str, Any]]:
     """Choose ranked verified folders that contribute distinct request facets."""
-    remaining = list(categories)
+    remaining = [entry for entry in categories if not entry.get("context_conflicts")]
     chosen = []
     covered: set[str] = set()
     while remaining and len(chosen) < limit:
@@ -253,6 +255,30 @@ def combined_context_evidence(intent: dict[str, Any], name: str,
     }
 
 
+def _playlist_period_evidence(name: str, era: dict[str, int]) -> tuple[dict | None, bool]:
+    """An explicit title period is a curator label, not track-year evidence."""
+    tokens = re.findall(
+        r"(?<!\w)(?:(?:18|19|20)\d{2}(?:[’']?s)?|[5-9]0[’']?s|"
+        r"fifties|sixties|seventies|eighties|nineties)(?!\w)", name, re.I,
+    )
+    ranges = []
+    for token in tokens:
+        normalized = _decade_text(token.replace("'", "").replace("’", ""))
+        # _decade_text also accepts explicit four-digit single years.
+        decade = normalized.endswith("s")
+        start = int(normalized.rstrip("s"))
+        if decade and start % 10:
+            continue
+        ranges.append((start, start + 9 if decade else start, token))
+    low, high = era["from"], era["to"]
+    conflicting = any(end < low or start > high for start, end, _ in ranges)
+    if not ranges or conflicting or any(start < low or end > high for start, end, _ in ranges):
+        return None, conflicting
+    value = str(low) if low == high else f"{low}–{high}"
+    return {"kind": "era", "value": value, "origin": "title", "match": "alias",
+            "phrase": ", ".join(token for _, _, token in ranges)}, False
+
+
 def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
                  category: str = "") -> None:
     """Stable lexicographic ranking; no additional provider requests."""
@@ -266,9 +292,30 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
         else:
             entry["context_evidence"] = context_evidence(intent, entry["name"], category)
 
-    def key(entry: dict[str, Any]) -> tuple[int, int, int, int]:
+        conflicts = []
+        if seasonal_context(entry["name"], [], category):
+            conflicts.append("Explicit seasonal title or category")
+        era = intent.get("era")
+        if era:
+            evidence, conflicting = _playlist_period_evidence(entry["name"], era)
+            if evidence:
+                entry["context_evidence"]["matched"].append(evidence)
+            else:
+                value = str(era["from"]) if era["from"] == era["to"] else (
+                    f"{era['from']}–{era['to']}"
+                )
+                entry["context_evidence"]["missing"].append({"kind": "era", "value": value})
+            if conflicting:
+                conflicts.append("Title names a different period")
+        if conflicts:
+            entry["context_conflicts"] = conflicts
+        else:
+            entry.pop("context_conflicts", None)
+
+    def key(entry: dict[str, Any]) -> tuple[int, int, int, int, int]:
         matched = entry["context_evidence"]["matched"]
         return (
+            int(not entry.get("context_conflicts")),
             len(matched),
             sum(m["origin"] == "title" for m in matched),
             sum(m["origin"] == "title" and m["match"] == "exact" for m in matched),

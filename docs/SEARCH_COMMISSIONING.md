@@ -369,3 +369,28 @@ subgenre-only sample; deterministic tests cover explicit hierarchy. This is
 metadata, not acoustic evidence. Spotify comparison and actual iPhone/audio remain
 pending. Candidate addresses conversational period/phrase and related-track gaps;
 CI and deployment/live replay pending. Defer disruptive update during bedtime playback.
+
+
+## 0.2.107 release and 0.2.108 candidate (2026-12-11)
+
+PR #159 final head 7819344f4d86341b775345a56b20bf605f395986 CI 48721511876
+success; main 7a22dba9ac92aa8349ba56d647cf8020d0e370b9 CI 48721694629 success,
+identical tree 8c86d9dde04b28856b6da1d14fae3fa9ddd6cbec. 471 Python +16 subtests,
+83 frontend, Ruff, WebKit; original benchmark preserved. Two lint errors and
+one obsolete shorthand refusal assertion corrected, with positive shorthand
+tests. Supervisor and live info/health confirm 0.2.107 already installed, 18
+players idle; no new update performed in this session. N01–N03 still refuse
+conflicting/unsupported constraints. N04 exact Eagles seed 1053549 returns 40
+verified tracks with related-artist and album-edition period evidence (Fleetwood
+Mac 20, Doobie Brothers 20, Don Henley zero). N05–N07 parse correctly; native
+David Apple album retrieval respectively 3 pop-label 1980s albums, 10 1990s
+albums with broader rock evidence, and zero dinner-party 1970s albums. Mood and
+occasion remain unconfirmed. N08 is a browser relation refinement rather than
+a compound API route; direct planner remains unsupported, frontend test passed;
+actual phone not run. Prior live 0.2.106 Spotify 4 seeds retain 25 each, no
+foreign URI or supplemental results. Context replay C01/C03/C05/C07 unchanged
+35/26/31/27, with 1/0/0/7 fully name-evidenced; Kaelah Spotify C02/C04/C06/C08
+returned zero on that replay, unresolved account coverage. New candidate offers
+explicit playlist path for combined context-era requests, conservative title
+period evidence, seasonal/period demotion and bounded soft/gentle title aliases.
+No credentials, MA settings or playback mutations. CI and live replay pending.

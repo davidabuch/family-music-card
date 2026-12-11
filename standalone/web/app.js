@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.107";
+const APP_VERSION = "0.2.108";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1223,6 +1223,8 @@ function contextEvidenceMarkup(entry) {
   return '<div class="search-edition context-evidence">'+escapeHtml(
     (parts.length?"Evidence: "+parts.join(" · "):"No matching facet evidence")+
     (missing.length?". Unconfirmed: "+missing.join(", "):""))+'</div>'+
+    (Array.isArray(entry.context_conflicts)&&entry.context_conflicts.length
+      ?'<div class="search-edition">Context mismatch: '+escapeHtml(entry.context_conflicts.join(" · "))+'</div>':"")+
     (Array.isArray(entry.curated_categories)&&entry.curated_categories.length
       ?'<div class="search-edition">Found in: '+escapeHtml(entry.curated_categories.map(c=>c.name).join(" · "))+'</div>':"")+
     (Array.isArray(entry.catalog_queries)&&entry.catalog_queries.length
@@ -2037,7 +2039,7 @@ function showCuratedResults(data,intent) {
     '" aria-pressed="'+String(entry.id===selected?.id)+'">'+escapeHtml(entry.name)+
     (structured&&entry.context_evidence?.matched?.length?contextEvidenceMarkup(entry):"")+'</button>').join("")+
     '</div></section>':"";
-  const matches=entry=>!unsupported && (structured
+  const matches=entry=>!unsupported && !entry.context_conflicts?.length && (structured
     ? (entry.context_evidence?.matched?.length||0)>0
     : Array.isArray(entry.matched_terms)&&entry.matched_terms.length>0);
   const complete=entry=>structured && matches(entry) && entry.context_evidence?.missing?.length===0;
@@ -2218,12 +2220,14 @@ function showPlanResults(data,intent) {
   const nativeCatalog=data.catalog;
   const catalogRoute=plan?.route==="library_genre_era";
   const trackRoute=plan?.route==="related_tracks";
+  const playlistMode=!!data.request?.playlists;
+  const review=playlistMode?items.find(item=>item.uri===data.review_uri):null;
   const active=()=>state.searchResults===data&&state.view==="search"&&searchScopeKey()===key;
   const status=data.status;
   const notes={
     loading:"Preparing compound discovery…",
     unsupported:"This complete request cannot be interpreted safely. Try a supported genre with a release period and listening context, or albums by artists similar to one artist; or search the original text.",
-    choose_source:catalogRoute?"Choose a music account to search its album catalog.":"Choose a source before searching for the artist. Spotify does not supply similar artists through Music Assistant.",
+    choose_source:catalogRoute?"Choose an account and album or contextual playlist discovery.":"Choose a source before searching for the artist. Spotify does not supply similar artists through Music Assistant.",
     choose_seed:"Select the intended artist. Catalog album and song credits help rank matching names, but do not establish identity. Some catalog results may be missing.",
     choose_library:"Choose a music account for catalog discovery, or browse the shared library by genre.",
     choose_genre:"Choose a verified library genre. Broader genre names do not establish a narrower style.",
@@ -2239,8 +2243,12 @@ function showPlanResults(data,intent) {
   if(plan?.era)facets.push("release era: "+eraLabel(plan.era));
   if(plan?.artist)facets.push("similar to: "+plan.artist);
   const sourceButtons=sources.map((src,i)=>'<button type="button" class="artist-source'+
-    (data.source?.id===src.id?' active':'')+'" data-plan-source="'+i+'" aria-pressed="'+
-    String(data.source?.id===src.id)+'">'+escapeHtml(src.label+(src.supported?"":" · Similar artists unavailable"))+'</button>').join("");
+    (data.source?.id===src.id&&!playlistMode?' active':'')+'" data-plan-source="'+i+'" aria-pressed="'+
+    String(data.source?.id===src.id&&!playlistMode)+'">'+escapeHtml(src.label+
+    (catalogRoute?" · Albums":src.supported?"":" · Similar artists unavailable"))+'</button>'+
+    (catalogRoute?'<button type="button" class="artist-source'+
+      (data.source?.id===src.id&&playlistMode?' active':'')+'" data-plan-playlist="'+i+'" aria-pressed="'+
+      String(data.source?.id===src.id&&playlistMode)+'">'+escapeHtml(src.label+" · Playlists")+'</button>':"")).join("");
   const genreChoices=Array.isArray(genre?.choices)?genre.choices:[];
   const genreButtons=genreChoices.map((g,i)=>'<button type="button" class="artist-source'+
     (genre.selected?.id===g.id?' active':'')+'" data-plan-genre="'+i+'">'+escapeHtml(g.name)+'</button>').join("");
@@ -2252,6 +2260,7 @@ function showPlanResults(data,intent) {
     (facets.length?'<p class="plan-facets">Request: '+escapeHtml(facets.join(" · "))+'</p>':"")+
     '<p>Native related-artist links, reported album years and genre labels are distinct evidence. Mood and occasion are not verified by album metadata. Results are not guaranteed musical matches.</p>'+
     (trackRoute?'<p>Song results are from verified album editions. The reported album release year is not necessarily the original recording year.</p>':"")+
+    (playlistMode?'<p>Playlist titles can indicate a decade, style, mood or occasion. The actual contents and recording years are unverified. Context mismatches are ranked below other candidates.</p>':"")+
     '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>'+
     (sourceButtons?'<div class="artist-sources" aria-label="Compound discovery sources">'+sourceButtons+'</div>':"")+
     (notes[status]?'<p class="detail-notice">'+escapeHtml(notes[status])+'</p>':"")+
@@ -2266,13 +2275,19 @@ function showPlanResults(data,intent) {
       escapeHtml(sections.map(s=>s.name+": "+(trackRoute?s.count+" songs from "+(s.album_lists_read||0)+" album lists; "+s.scanned+" album candidates":s.count+" of "+s.scanned+" scanned")+" ("+
         (sectionStatus[s.status]||s.status)+")"+(plan?.era?", "+s.unknown_year+" unknown year, "+s.outside_era+" outside era, "+s.other_release+" other releases":"")).join(" · "))+
       '</p><p>Up to three native related artists scanned; additional artists remain available below.</p></div>':"")+
-    (nativeCatalog?'<div class="relation-intent plan-catalog"><strong>Streaming album catalog</strong><p>'+
+    (nativeCatalog&&playlistMode?'<div class="relation-intent plan-catalog"><strong>Contextual playlist catalog</strong><p>'+
+      escapeHtml(nativeCatalog.sections.map(s=>s.query+": "+s.count+" ("+(sectionStatus[s.status]||s.status)+")").join(" · "))+
+      '</p><p>Only the selected account was searched; empty results may reflect incomplete provider coverage.</p></div>':"")+
+    (nativeCatalog&&!playlistMode?'<div class="relation-intent plan-catalog"><strong>Streaming album catalog</strong><p>'+
       escapeHtml(nativeCatalog.sections.map(s=>s.query+": "+s.count+" of "+s.scanned+" scanned ("+
         (sectionStatus[s.status]||s.status)+"), "+s.unknown_year+" unknown year, "+
         s.outside_era+" outside era, "+s.other_release+" other releases").join(" · "))+
       '</p><p>Search phrases retrieve candidates, not genre or mood evidence. This account catalog may be incomplete.</p></div>':"")+
-    (items.length?searchSection("Ranked "+(trackRoute?"song":"album")+" candidates ("+items.length+")",
-      trackRoute?"tracks":"albums",items,true,0,true):"")+
+    (review?'<div class="relation-intent curated-review"><strong>'+escapeHtml(review.name)+
+      '</strong><p>'+escapeHtml(data.source?.label||"")+' · Selected playlist. Playback is a separate action.</p>'+
+      contextEvidenceMarkup(review)+'<button type="button" class="artist-source" id="playPlanPlaylist">Play playlist</button></div>':"")+
+    (items.length?searchSection("Ranked "+(playlistMode?"playlist":trackRoute?"song":"album")+" candidates ("+items.length+")",
+      playlistMode?"playlists":trackRoute?"tracks":"albums",items,true,0,true):"")+
     (artists.length?searchSection("Native related artists (not genre or mood filtered)","artists",artists,true,0,true):"")+
     (status==="request_failed"?'<button type="button" class="artist-source" id="planRetry">Retry discovery</button>':"");
   body.querySelector("#literalSearch")?.addEventListener("click",()=>{
@@ -2282,9 +2297,19 @@ function showPlanResults(data,intent) {
   });
   body.querySelectorAll("[data-plan-source]").forEach(button=>button.addEventListener("click",()=>{
     const next=sources[Number(button.dataset.planSource)];
-    if(active()&&next&&status!=="loading"&&next.id!==data.source?.id)
+    if(active()&&next&&status!=="loading"&&(playlistMode||next.id!==data.source?.id))
       void runPlanSearch(intent,{source:next.id});
   }));
+  body.querySelectorAll("[data-plan-playlist]").forEach(button=>button.addEventListener("click",()=>{
+    const next=sources[Number(button.dataset.planPlaylist)];
+    if(active()&&next&&status!=="loading"&&(!playlistMode||next.id!==data.source?.id))
+      void runPlanSearch(intent,{source:next.id,playlists:true});
+  }));
+  const play=body.querySelector("#playPlanPlaylist");
+  play?.addEventListener("click",()=>{
+    if(active()&&review&&data.source&&String(review.uri).startsWith(data.source.id+"://playlist/"))
+      void playItem(review,play);
+  });
   body.querySelector("#planChangeSeed")?.addEventListener("click",()=>{
     if(active()&&data.source)void runPlanSearch(intent,{source:data.source.id});
   });
@@ -2301,9 +2326,15 @@ function showPlanResults(data,intent) {
   });
   body.querySelectorAll("[data-search-kind]").forEach(section=>{
     const kind=section.dataset.searchKind;
-    const group=kind==="albums"||kind==="tracks"?items:seeds.length?seeds:artists;
+    const group=kind==="albums"||kind==="tracks"||kind==="playlists"?items:seeds.length?seeds:artists;
     wirePlayable(section,[group],null,item=>{
       if(!active())return;
+      if(kind==="playlists"){
+        state.searchResults={...data,review_uri:item.uri};
+        showPlanResults(state.searchResults,intent);
+        scrollSearchToTop();
+        return;
+      }
       if(kind==="artists"&&seeds.length)
         return runPlanSearch(intent,{source:data.source.id,seed:item.uri});
       return openSearchDetail(item,kind,kind==="artists"&&plan?.era?{era:plan.era}:{});
@@ -2317,7 +2348,8 @@ async function runPlanSearch(intent,options={},automatic=false) {
     state.searchResults.plan_scope_key===key?state.searchResults:null;
   cancelSearch();
   syncClearSearch();
-  const request={source:options.source||"",seed:options.seed||"",library:!!options.library,genre:options.genre||""};
+  const request={source:options.source||"",seed:options.seed||"",library:!!options.library,genre:options.genre||"",
+    playlists:!!options.playlists};
   const loading={plan_mode:true,plan_scope_key:key,query:intent.query,status:"loading",request,
     plan:prior?.plan,sources:prior?.sources||[],source:prior?.sources?.find(s=>s.id===request.source)||null,
     library_supported:prior?.library_supported||false,
@@ -2331,13 +2363,15 @@ async function runPlanSearch(intent,options={},automatic=false) {
   show(loading);
   try {
     const params=new URLSearchParams({q:intent.query,profile:state.searchProfile,provider:state.provider,
-      source:request.source,seed:request.seed,library:request.library?"1":"0",genre:request.genre});
+      source:request.source,seed:request.seed,library:request.library?"1":"0",genre:request.genre,
+      playlists:request.playlists?"1":"0"});
     const data=await retryCatalogAdmission(()=>api("/api/search-plan?"+params,{signal:controller.signal}),
       controller.signal,automatic);
     if(!current())return;
     const catalogRoute=data?.plan?.route==="library_genre_era"&&!!request.source&&!request.library&&!request.seed;
     const trackRoute=data?.plan?.route==="related_tracks";
     if(data?.query!==intent.query||data.profile!==state.searchProfile||data.provider!==state.provider||
+      !!data.playlist_mode!==request.playlists||(request.playlists&&!catalogRoute)||
       !data.plan||!Array.isArray(data.plan.facets)||!Array.isArray(data.sources)||
       !Array.isArray(data.seeds)||!Array.isArray(data.artists)||!Array.isArray(data.sections)||!Array.isArray(data.items)||
       (request.source?data.source?.id!==request.source:!!data.source)||
@@ -2353,7 +2387,9 @@ async function runPlanSearch(intent,options={},automatic=false) {
     const nativeUri=(item,kind)=>!!request.source&&String(item.uri).startsWith(request.source+"://"+kind+"/");
     if(data.seeds.some(item=>!nativeUri(item,"artist"))||data.artists.some(item=>!nativeUri(item,"artist"))||
       data.items.some(item=>request.library?!/^library:\/\/album\/[0-9]+$/.test(item.uri):
-        !nativeUri(item,trackRoute?"track":"album")||(trackRoute&&!nativeUri(item.plan_album||{},"album")))||
+        !nativeUri(item,request.playlists?"playlist":trackRoute?"track":"album")||
+        (request.playlists&&String(item.uri).split("/playlist/")[1]?.startsWith("ra."))||
+        (trackRoute&&!nativeUri(item.plan_album||{},"album")))||
       new Set(data.items.map(x=>x.uri)).size!==data.items.length)
       throw new Error("Compound search source unavailable");
     const nativeArtists=new Set(data.artists.map(a=>a.uri));
@@ -2361,7 +2397,7 @@ async function runPlanSearch(intent,options={},automatic=false) {
     if(data.sections.some(s=>!nativeArtists.has(s.uri))||
       (!request.library&&!catalogRoute&&data.items.some(item=>!Array.isArray(item.related_artists)||!item.related_artists.length||
         item.related_artists.some(a=>!successfulSections.has(a.uri))))||
-      (data.plan.era&&data.items.some(item=>{
+      (!request.playlists&&data.plan.era&&data.items.some(item=>{
         const year=trackRoute?item.plan_album?.year:item.year;
         return !Number.isInteger(year)||year<data.plan.era.from||year>data.plan.era.to;
       })))
@@ -2376,11 +2412,14 @@ async function runPlanSearch(intent,options={},automatic=false) {
       const period=String(era.from)+(era.from===era.to?"":"s");
       const year=era.from===era.to?String(era.from):era.from+"-"+era.to;
       const first=request.source.startsWith("spotify--")?genre+" year:"+year:genre+" albums "+period;
-      const expected=[first,genre+" "+period,genre];
+      const short=era.from>=1950&&era.from<=1990&&period.endsWith("s")?period.slice(2):period;
+      const concepts=data.plan.facets.map(f=>f.concept);
+      const expected=request.playlists?[...new Set([intent.query,[short,...concepts].join(" "),period+" "+genre])]:
+        [first,genre+" "+period,genre];
       if(!Array.isArray(sections)||sections.length!==expected.length||
         sections.some((s,i)=>s.query!==expected[i])||
         sections.some(s=>typeof s.query!=="string"||!s.query||
-          !["returned","limited","empty_or_unconfirmed","request_failed","skipped_budget"].includes(s.status))||
+          !["returned","limited","empty_or_unconfirmed","request_failed","skipped_budget",...(request.playlists?["skipped_sufficient"]:[])].includes(s.status))||
         data.catalog.returned_count!==data.items.length||data.catalog.unique_count!==data.items.length||
         data.items.length>60||data.items.some(item=>!Array.isArray(item.catalog_queries)||
           !item.catalog_queries.length||item.catalog_queries.some(q=>!sections.some(s=>s.query===q&&

@@ -100,7 +100,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.107"
+APP_VERSION = "0.2.108"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1337,8 +1337,19 @@ def _curated_catalog_terms(query: str, intent: dict[str, Any]) -> list[str]:
     return [query, alternate] if alternate and alternate.casefold() != query.casefold() else [query]
 
 
+def _era_playlist_terms(query: str, plan: dict[str, Any]) -> list[str]:
+    era = plan["era"]
+    period = str(era["from"]) + ("s" if era["from"] != era["to"] else "")
+    short = period[2:] if 1950 <= era["from"] <= 1990 and period.endswith("s") else period
+    concepts = [f["concept"] for f in plan["facets"]]
+    genre = next((f["concept"] for f in plan["facets"] if f["kind"] == "genre"), None)
+    focus = genre or " ".join(concepts)
+    candidates = [query, " ".join([short, *concepts]), f"{period} {focus}"]
+    return list(dict.fromkeys(candidates))
+
+
 def _search_curated_catalog(result: dict[str, Any], source: str, query: str,
-                            deadline: float) -> None:
+                            deadline: float, terms: list[str] | None = None) -> None:
     """Playlist-only search on one selected native instance, never the shared library."""
     intent = result["semantic"]
     if intent["state"] != "structured":
@@ -1351,13 +1362,13 @@ def _search_curated_catalog(result: dict[str, Any], source: str, query: str,
     result["catalog"] = catalog
     by_uri: dict[str, dict[str, Any]] = {}
     completed = 0
-    for term in _curated_catalog_terms(query, intent):
+    for term in terms if terms is not None else _curated_catalog_terms(query, intent):
         section = {"query": term, "status": "skipped_budget", "count": 0}
         catalog["sections"].append(section)
         # A successful native search does not prove full provider coverage.
         # Do not issue a second query once enough full-title evidence exists.
         if len([x for x in by_uri.values()
-                if not x["context_evidence"]["missing"]]) >= 3:
+                if not x["context_evidence"]["missing"] and not x.get("context_conflicts")]) >= 3:
             section["status"] = "skipped_sufficient"
             continue
         if time.monotonic() >= deadline:
@@ -2428,7 +2439,7 @@ def _plan_seed_credit_items(raw: dict[str, Any], source: str,
 
 def search_plan(query: str, profile: str = "all", provider: str = "all",
                 source: str = "", seed: str = "", library: bool = False,
-                genre_id: str = "") -> dict[str, Any]:
+                genre_id: str = "", playlists: bool = False) -> dict[str, Any]:
     """Plan a compound request, executing only explicitly selected evidence paths."""
     query = query.strip()
     if not query or len(query) > 160:
@@ -2450,8 +2461,11 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
         "status": "unsupported", "source": None, "sources": [], "seeds": [],
         "selected": None, "artists": [], "sections": [], "items": [],
         "limited": False, "unique_count": 0, "genre": None, "catalog": None,
-        "library_supported": profile == provider == "all",
+        "library_supported": profile == provider == "all", "playlist_mode": playlists,
     }
+    if playlists and (plan["route"] != "library_genre_era" or not source or seed
+                      or library or genre_id):
+        raise ValueError("Context playlists require one explicit native era-plan source")
     if plan["state"] != "structured":
         return result
     if plan["route"] == "library_genre_era":
@@ -2466,7 +2480,14 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
             if choice is None:
                 raise ValueError("Compound discovery source outside selected account or service")
             result["source"] = choice
-            _plan_catalog_albums(result, source, time.monotonic() + 10)
+            if playlists:
+                result["semantic"] = {"state": "structured", "facets": plan["facets"],
+                                      "era": plan["era"]}
+                _search_curated_catalog(result, source, query, time.monotonic() + 10,
+                                        _era_playlist_terms(query, plan))
+                result["unique_count"] = len(result["items"])
+            else:
+                _plan_catalog_albums(result, source, time.monotonic() + 10)
             return result
         if not library:
             result["status"] = ("choose_library" if result["library_supported"] else
@@ -3174,14 +3195,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/search-plan":
                 query = self._query()
                 library = query.get("library", ["0"])[0]
-                if library not in ("0", "1"):
-                    raise ValueError("Invalid shared library discovery option")
+                playlists = query.get("playlists", ["0"])[0]
+                if library not in ("0", "1") or playlists not in ("0", "1"):
+                    raise ValueError("Invalid compound discovery option")
                 self._send_json(search_plan(query.get("q", [""])[0],
                                              query.get("profile", ["all"])[0],
                                              query.get("provider", ["all"])[0],
                                              query.get("source", [""])[0],
                                              query.get("seed", [""])[0],
-                                             library == "1", query.get("genre", [""])[0]))
+                                             library == "1", query.get("genre", [""])[0],
+                                             playlists == "1"))
                 return
             if path == "/api/search-curated":
                 query = self._query()

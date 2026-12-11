@@ -256,3 +256,14 @@ artist and album edition pipeline, bounded exact-source album track reads and
 parent identity checks. Preserve album release evidence separately from track
 recording year. Comparative mood on simple song relations is displayed as
 unverified; direct and related-artist song recommendations remain distinct.
+
+
+## Context-era playlist alternative
+
+Compound context/era plans now offer explicit album and playlist paths on each
+in-scope native account. Playlist mode reuses the existing native playlist search
+with a maximum of three distinct original-first queries and the existing deadline.
+Title evidence includes explicit period labels; conflicting periods and seasonal
+titles are demoted and visibly marked. No playlist title proves the individual
+tracks' recording years or acoustic features. Album evidence and the shared-library
+route are unchanged. Playlist review precedes explicit playback.

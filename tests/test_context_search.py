@@ -305,3 +305,28 @@ def test_context_conversational_scaffolding_and_occasion():
     assert context_search.interpret_context("find music to listen to while cooking")["facets"] == [
         {"kind": "occasion", "value": "cooking", "concept": "cooking"},
     ]
+
+
+def test_context_playlist_period_and_seasonal_mismatch_rank_below_relevant_titles():
+    intent = context_search.interpret_context("relaxing jazz for dinner")
+    intent["era"] = {"from": 1970, "to": 1979}
+    names = ["Christmas Relaxing Jazz Dinner 1970s", "Relaxing Jazz Dinner 1980s",
+             "Jazz Dinner 70s", "Relaxing Jazz Dinner", "Relaxing Jazz Dinner 1970s 1980s",
+             "Relaxing Jazz Dinner Seventies", "Relaxing Jazz Dinner 1975"]
+    rows = [{"name": name} for name in names]
+    context_search.rank_context(rows, intent)
+    assert [r["name"] for r in rows[:3]] == [
+        "Relaxing Jazz Dinner Seventies", "Relaxing Jazz Dinner 1975", "Jazz Dinner 70s",
+    ]
+    assert all(r.get("context_conflicts") for r in rows[-3:])
+    assert not rows[0]["context_evidence"]["missing"]
+    assert rows[3]["context_evidence"]["missing"] == [{"kind": "era", "value": "1970–1979"}]
+    assert all(m["origin"] == "title" for m in rows[0]["context_evidence"]["matched"])
+
+
+def test_context_specific_soft_classical_title_alias_is_not_audio_evidence():
+    intent = context_search.interpret_context("peaceful classical music for studying")
+    evidence = context_search.context_evidence(intent, "Soft Classical Music for Studying")
+    assert not evidence["missing"]
+    assert next(m for m in evidence["matched"] if m["kind"] == "mood")["origin"] == "title"
+    assert context_search.context_evidence(intent, "Classical Music for Studying")["missing"]
