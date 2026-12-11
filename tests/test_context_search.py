@@ -346,7 +346,8 @@ def test_provider_description_fills_only_missing_facets_without_overriding_title
     assert {m["kind"]: m["origin"] for m in rows[0]["context_evidence"]["matched"]} == {
         "genre": "title", "mood": "description", "occasion": "title", "era": "description",
     }
-    assert rows[1]["context_evidence"]["missing"] == [{"kind": "era", "value": "1970–1979"}]
-    assert rows[2]["context_evidence"]["missing"] == [{"kind": "genre", "value": "jazz"}]
+    assert rows[1]["name"] == "Not Jazz Dinner"
+    assert rows[1]["context_evidence"]["missing"] == [{"kind": "genre", "value": "jazz"}]
+    assert rows[2]["context_evidence"]["missing"] == [{"kind": "era", "value": "1970–1979"}]
     assert rows[-1]["context_conflicts"] == ["Title names a different period"]
     assert rows[-1]["context_evidence"]["missing"] == [{"kind": "era", "value": "1970–1979"}]

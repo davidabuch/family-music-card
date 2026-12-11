@@ -1775,6 +1775,7 @@ def test_era_playlist_provider_description_provenance_is_bounded_and_private(mon
     assert data["catalog"]["description_count"] == 2
     assert len(data["items"]) == 2
     assert not data["items"][0]["context_evidence"]["missing"]
-    assert any(m["origin"] == "description" for m in data["items"][0]["context_evidence"]["matched"])
+    matched = data["items"][0]["context_evidence"]["matched"]
+    assert any(m["origin"] == "description" for m in matched)
     assert all("_context_description" not in x for x in data["items"])
     assert data["items"][1]["context_evidence"]["missing"] == [{"kind": "genre", "value": "jazz"}]
