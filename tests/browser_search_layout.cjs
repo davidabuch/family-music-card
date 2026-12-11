@@ -82,8 +82,25 @@ test("WebKit search results remain visible and scrollable above reduced viewport
             const anchor={uri:"apple_music--fixture://artist/seed",name:"Eagles",media_type:"artist"};
             const artist={uri:"apple_music--fixture://artist/related",name:"Related Artist",media_type:"artist"};
             const active=!!seed&&!!source?.supported;
-            planRequests.push({q,profile,provider,id,seed});
-            if(albumCatalog){
+            const playlistMode=url.searchParams.get("playlists")==="1";
+            planRequests.push({q,profile,provider,id,seed,playlistMode});
+            if(albumCatalog&&playlistMode){
+              const queries=[q,"60s jazz quiet evening","1960s jazz"];
+              json={query:q,profile,provider,sources,source,playlist_mode:true,library_supported:false,
+                plan:{state:"structured",facets:[{kind:"genre",value:"jazz",concept:"jazz"},
+                  {kind:"occasion",value:"a quiet evening",concept:"quiet evening"}],artist:"",
+                  era:{from:1960,to:1969},route:"library_genre_era"},
+                seeds:[],selected:null,artists:[],sections:[],genre:null,
+                items:[{uri:id+"://playlist/catalog.era",name:"Quiet Jazz Classics",media_type:"playlist",
+                  catalog_queries:[queries[0]],context_evidence:{matched:[
+                    {kind:"genre",value:"jazz",origin:"title",match:"exact",phrase:"jazz"},
+                    {kind:"occasion",value:"a quiet evening",origin:"description",match:"alias",phrase:"quiet evening"},
+                    {kind:"era",value:"1960–1969",origin:"description",match:"alias",phrase:"sixties"}],
+                    missing:[]}}],
+                catalog:{sections:queries.map(query=>({query,status:"returned",count:1})),
+                  unique_count:1,returned_count:1,description_count:1},
+                status:"returned"};
+            }else if(albumCatalog){
               json={query:q,profile,provider,sources,source,library_supported:profile==="all"&&provider==="all",
                 plan:{state:"structured",facets:[{kind:"genre",value:"jazz",concept:"jazz"},
                   {kind:"occasion",value:"a quiet evening",concept:"quiet evening"}],artist:"",
@@ -412,6 +429,16 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator("#clearSearch").click();
         catalogRequests.length=0;
         discoveryRequests.length=0;
+        await page.locator("#searchInput").fill("songs like Dreams but more upbeat");
+        await page.locator("#searchBody .relation-intent").filter({hasText:"comparative mood cannot be verified"}).waitFor();
+        await page.locator('#searchBody [data-search-kind="tracks"] .playable').first().click();
+        await page.locator('section[aria-label="Similar songs"]').filter({hasText:"not filtered for that constraint"}).waitFor();
+        assert.ok(catalogRequests.every(q=>q==="Dreams"));
+        assert.equal(playRequests.length,playCount);
+        await page.locator("#closeSearchDetail").click();
+        await page.locator("#clearSearch").click();
+        catalogRequests.length=0;
+        discoveryRequests.length=0;
         await page.locator("#searchInput").fill("Eagles albums from the 1970s");
         await page.locator("#searchBody .relation-intent").filter({hasText:"1970–1979"}).waitFor();
         await page.locator('#searchBody [data-search-kind="artists"] .playable').first().click();
@@ -579,6 +606,18 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(planRequests.at(-1).seed,"");
         await page.locator(".plan-evidence").filter({hasText:"Unconfirmed: a quiet evening"}).waitFor();
         await page.locator('#searchBody [data-search-kind="albums"] .playable').filter({hasText:"Catalog Jazz Album"}).waitFor();
+        await page.locator("[data-plan-playlist]").filter({hasText:"Apple Music"}).click();
+        await page.locator(".plan-catalog").filter({hasText:"Contextual playlist catalog"}).waitFor();
+        assert.equal(planRequests.at(-1).playlistMode,true);
+        assert.equal(planRequests.at(-1).id,"apple_music--fixture");
+        await page.locator("#searchBody .context-evidence").filter({hasText:"provider description: sixties"}).waitFor();
+        await page.locator('#searchBody [data-search-kind="playlists"] .playable').filter({hasText:"Quiet Jazz Classics"}).click();
+        await page.locator(".curated-review").filter({hasText:"Quiet Jazz Classics"}).waitFor();
+        assert.equal(await page.locator("#playPlanPlaylist").count(),1);
+        assert.equal(playRequests.length,playCount);
+        await page.locator("[data-plan-source]").filter({hasText:"Apple Music"}).click();
+        await page.locator('#searchBody [data-search-kind="albums"] .playable').filter({hasText:"Catalog Jazz Album"}).waitFor();
+        assert.equal(planRequests.at(-1).playlistMode,false);
         assert.equal(playRequests.length,playCount);
         // Restore Everyone before continuing the existing short-input scope tests.
         await page.locator("#searchOptions > summary").click();
