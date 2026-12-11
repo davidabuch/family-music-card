@@ -1925,6 +1925,11 @@ def _discovery_title_key(item: dict[str, Any]) -> tuple[str, tuple[str, ...]] | 
     return (name, artists) if name and artists else None
 
 
+def _discovery_title_token(item: dict[str, Any]) -> str:
+    # Ignore spacing variants for supplemental suggestion diversity only.
+    return canonical(item.get("name")).replace(" ", "")
+
+
 def _song_seasonal(raw: dict[str, Any]) -> bool:
     album = raw.get("album")
     return seasonal_context(str(raw.get("name") or ""), _plan_genre_labels(raw),
@@ -1989,7 +1994,7 @@ def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
     # For discovery only, avoid repeated compositions/title variants even
     # when different artists or credit aliases prevent identity comparison.
     # Do not merge these recordings or change any direct result.
-    titles = {canonical(item.get("name")) for item in [result["selected"], *result["tracks"]]}
+    titles = {_discovery_title_token(item) for item in [result["selected"], *result["tracks"]]}
     groups = []
     for artist in related:
         provenance = {"uri": artist["uri"], "name": artist["name"]}
@@ -2022,7 +2027,7 @@ def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
                 candidates.append((seed_seasonal and seasonal, affinity, track))
             candidates.sort(key=lambda pair: pair[:2], reverse=True)
             for seasonal_match, affinity, track in candidates:
-                title = canonical(track["name"])
+                title = _discovery_title_token(track)
                 if title in titles or track["uri"] in seen:
                     section["repeated_title_excluded"] += 1
                     continue

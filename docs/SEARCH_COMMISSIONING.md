@@ -349,3 +349,5 @@ PR #155 head 66a279fb569dd7fc3d306fd78c3be328220a213f CI 48685585704; main 42d58
 
 ## 0.2.106 follow-up candidate
 Original #156 merged as 0.2.105 at 3454db78712b12f11bfc9da8d8829c446810698f, tree 18dcd0512b32bd0850d7ab5b090f19c70d7114ef, head 6a7baafba8d67a374e804177b31d48e120029cb6. Its prior CI 48686517250 passed. Overlapping #157 was closed; consolidation commit e136f7c58b3af84afa7bfe2ea239938551ef94a3 was not part of the merged release. Preserve actual 0.2.105 seasonal fix and add explicit genre hierarchy, distinct evidence counts, family-affinity ranking and broader title diversity as 0.2.106. Fresh candidate/main CI and live replay required. Physical iPhone/audio NOT RUN.
+
+Live 0.2.105 intermediate replay: four Apple seeds each retain one direct plus 12 supplemental songs. Dreams and Billie Jean seasonal drift removed; Take Five seed-title excluded and Oscar Peterson replaces Fred Mollin. Remaining equivalent title spellings Strange Meadowlark / Strange Meadow Lark motivate compact normalized title comparison in supplemental diversity. Restore original context regression with distinct synthetic titles and new diversity assertions.

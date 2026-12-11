@@ -1569,7 +1569,7 @@ def test_related_songs_omit_seasonal_and_repeated_titles_and_rank_genre(monkeypa
                 _related_song("8", b, "Different Song", metadata={"genres": ["Pop"]}),
                 _related_song("9", b, "A Jazz Song", metadata={"genres": ["Hard Bop"]}),
             ]
-        return [_related_song("10", a, "A Jazz Song"),
+        return [_related_song("10", a, "A JazzSong"),
                 _related_song("11", a, "A Pop Song", metadata={"genres": ["Pop"]})]
 
     monkeypatch.setattr(server.client, "command", command)
@@ -1622,3 +1622,52 @@ def test_related_song_seasonal_seed_keeps_seasonal_suggestions(monkeypatch, seed
     data = server.search_discovery(f"{APPLE}://track/1", "david", "apple")
     assert [i["name"] for i in data["related_tracks"]] == ["Christmas Tune", "Ordinary Song"]
     assert data["related_sections"][0]["seasonal_excluded"] == 0
+
+
+def test_related_song_context_uses_metadata_and_title_diversity(monkeypatch):
+    credit = _song_credit("Seed", "1001")
+    seed = _related_song("1", credit, "Seed Song", metadata={"genres": ["Jazz", "Music"]})
+    direct = _related_song("2", _song_credit("Direct", "1002"), "Christmas direct")
+    artists = [
+        item("artist", str(i), name=f"Related {i}", metadata={"genres": genres})
+        for i, genres in [(2001, ["Music"]), (2002, []), (2003, ["Pop"]),
+                          (2004, []), (2005, ["Jazz"])]
+    ]
+    calls = []
+
+    def command(name, **args):
+        calls.append(name)
+        if name == "music/item_by_uri":
+            return seed
+        if name == "music/tracks/similar_tracks":
+            return [direct]
+        if name == "music/artists/similar_artists":
+            return artists
+        assert name == "music/artists/top_tracks"
+        ident = args["item_id"]
+        artist = _song_credit(f"Related {ident}", ident)
+        return [
+            _related_song(ident + "1", artist, "Seed Song"),
+            _related_song(ident + "2", artist, "Christmas Tune"),
+            _related_song(ident + "3", artist, "Winter Tune", metadata={"genres": ["Holiday"]}),
+            _related_song(ident + "4", artist, "Quiet Tune",
+                          album={"name": "Christmas Album"}),
+            _related_song(ident + "5", artist, f"Unknown Genre {ident}"),
+            _related_song(ident + "6", artist, f"Holiday {ident}", metadata={"genres": ["Jazz"]}),
+            _related_song(ident + "7", artist, f"Another Tune {ident}", metadata={"genres": ["Jazz"]}),
+        ]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{APPLE}://track/1", "david", "apple")
+    assert [i["name"] for i in data["tracks"]] == ["Christmas direct"]
+    assert len(data["related_tracks"]) == 12
+    assert data["related_sections"][0]["name"] == "Related 2005"
+    assert len(data["related_sections"]) == 4
+    assert all(s["seasonal_excluded"] == 3 for s in data["related_sections"])
+    assert not any(i["name"] == "Seed Song" for i in data["related_tracks"])
+    assert sum(i["recommendation_genre_overlap"] for i in data["related_tracks"]) == 8
+    assert all(i["name"].startswith("Holiday ") for i in data["related_tracks"][:4])
+    assert all(i["name"].startswith("Another Tune ") for i in data["related_tracks"][4:8])
+    assert all(i["name"].startswith("Unknown Genre ") for i in data["related_tracks"][8:])
+    assert calls.count("music/artists/top_tracks") == 4
+
