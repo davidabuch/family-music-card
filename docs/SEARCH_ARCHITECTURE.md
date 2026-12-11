@@ -244,3 +244,15 @@ Live 0.2.104 confirmed 12 additional songs per four Apple audit seeds, but Decem
 One bounded normalized taxonomy supports genre evidence and related-song relevance. Known child labels verify the requested broad genre as a subgenre, not exact label; shared umbrella labels such as R&B/Soul provide broader support. Rank related native artists and their top songs using item metadata family overlap, keep unknown metadata distinct from mismatch; preserve seasonal seed priority and explicit title/album/genre holiday checks. Omit duplicate canonical titles within supplemental discovery (including seed and direct titles) without merging identities or changing direct recommendations. No new upstream requests. The original #156 repair merged concurrently during consolidation; this follow-up is based on the actual merged main and carries a distinct version.
 
 For supplemental diversity only, ignore normalized title spacing variants. This may omit same-spelling unrelated songs from discovery suggestions; it never merges native records or affects normal search/browsing.
+
+
+## Conversational phrasing and related track plans
+
+The bounded frontend intent router and authoritative compound parser normalize
+common conversational scaffolding and decade syntax only for recognized discovery
+phrases. Context-only era plans use exact native catalog selection rather than
+inventing a shared genre. Explicit related-track plans reuse the native related
+artist and album edition pipeline, bounded exact-source album track reads and
+parent identity checks. Preserve album release evidence separately from track
+recording year. Comparative mood on simple song relations is displayed as
+unverified; direct and related-artist song recommendations remain distinct.

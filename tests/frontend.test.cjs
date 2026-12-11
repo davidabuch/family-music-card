@@ -1274,12 +1274,14 @@ test('compound search routes only intended complete or explicit compound request
     "Show albums from bands like Fleetwood Mac",
     "Find calm jazz like Miles Davis from 1960s for dinner",
     "jazz albums from 1970s for dinner",
-    "discover: jazz from 1970s similar to Miles Davis without vocals"]){
+    "discover: jazz from 1970s similar to Miles Davis without vocals",
+    "songs by artists similar to Eagles from 1970s",
+    "find upbeat 80s pop for driving","90s alternative rock for a road trip",
+    "music from the seventies for a dinner party"]){
     assert.equal(run("parsePlanIntent("+JSON.stringify(query)+")").query,query);
   }
   for(const query of ["artists similar to Eagles","Eagles albums from 1970s",
-    "jazz albums from 1970s","relaxing jazz for dinner","Dreams",
-    "songs by artists similar to Eagles from 1970s"]){
+    "jazz albums from 1970s","relaxing jazz for dinner","Dreams"]){
     assert.equal(run("parsePlanIntent("+JSON.stringify(query)+")"),null,query);
   }
 });
@@ -1435,4 +1437,15 @@ test('genre evidence identifies narrower style as subgenre rather than exact lab
     missing:[],supporting:[]}})`);
   assert.match(markup,/subgenre of requested style/);
   assert.match(markup,/Neo Soul/);
+});
+
+test('conversational phrasing preserves title escapes and comparative mood',()=>{
+  const {run}=standalone();
+  assert.equal(run('parseGenreIntent("Play some classic rock from the seventies").era.from'),1970);
+  assert.equal(run('parseGenreIntent("Find me some eighties pop").seed'),"pop");
+  assert.equal(run('parseCuratedIntent("Find music to listen to while cooking").seed'),"music for cooking");
+  assert.equal(run('parseRelationIntent("songs like Hotel California but more upbeat").seed'),"Hotel California");
+  assert.equal(run('parseRelationIntent("songs like Hotel California but more upbeat").comparativeMood'),"upbeat");
+  assert.equal(run('parsePlanIntent("Hotel California")'),null);
+  assert.equal(run('parsePlanIntent("Summer of 69")'),null);
 });

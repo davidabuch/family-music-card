@@ -1,3 +1,9 @@
+## 0.2.107 — Conversational search and related songs by era
+
+- Interpret bounded conversational prefixes, familiar decade shorthand and spelled-out decades, flexible period placement and context-only era searches without inventing a genre.
+- For explicit songs by similar artists, browse bounded verified album editions and their exact scoped tracks; album edition year is not original recording year.
+- Recognize comparative mood refinements for similar songs while explicitly disclosing unavailable acoustic evidence. Preserve literal search and source selection.
+
 ## 0.2.106 — Explicit genre hierarchy and diversified recommendations
 
 - Recognize specific subgenres as evidence for broader genres, keeping exact labels, narrower matching styles and combined service categories distinct.

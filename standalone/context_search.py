@@ -69,9 +69,49 @@ def _concept(kind: str, value: str) -> dict[str, str] | None:
     return None
 
 
+def conversational_text(query: str) -> str:
+    """Strip only bounded conversational scaffolding, not arbitrary title words."""
+    text = re.sub(
+        r"^(?:(?:find|show|recommend|give)(?: me)?|play)\s+(?:some\s+)?",
+        "", query.strip(), flags=re.I,
+    )
+    text = re.sub(r"^some\s+", "", text, flags=re.I)
+    return re.sub(r"\bmusic (?:to listen to )?while\s+", "music for ", text, flags=re.I)
+
+
+_DECADE_NAMES = {
+    "fifties": 1950, "sixties": 1960, "seventies": 1970,
+    "eighties": 1980, "nineties": 1990,
+}
+_DECADE = r"(?:[5-9]0s|(?:18|19|20)\d0s|fifties|sixties|seventies|eighties|nineties)"
+
+
+def _decade_text(value: str) -> str:
+    value = value.casefold()
+    if value in _DECADE_NAMES:
+        return str(_DECADE_NAMES[value]) + "s"
+    return "19" + value if len(value) == 3 else value
+
+
+def normalize_period_phrasing(text: str) -> str:
+    """Normalize explicit period clauses and fully recognized leading style phrases."""
+    text = re.sub(
+        rf"(\b(?:from|in)\s+(?:the\s+)?)[’']?({_DECADE})\b",
+        lambda m: m[1] + _decade_text(m[2]), text, flags=re.I,
+    )
+    match = re.fullmatch(rf"(.*?)[’']?\b({_DECADE})\s+(.+)", text, re.I)
+    if match:
+        prefix, period, suffix = match.groups()
+        # Never reinterpret a period inside a literal artist/title.
+        candidate = (prefix + suffix).strip()
+        if interpret_context(candidate)["state"] == "structured":
+            return candidate + " from " + _decade_text(period)
+    return text
+
+
 def interpret_context(query: str) -> dict[str, Any]:
     """Only recognize complete supported phrases; never silently drop constraints."""
-    text = _words(query)
+    text = _words(conversational_text(query))
     result: dict[str, Any] = {"state": "browse", "facets": []}
     if not text:
         return result
@@ -240,9 +280,9 @@ def rank_context(entries: list[dict[str, Any]], intent: dict[str, Any],
 
 def interpret_plan(query: str) -> dict[str, Any]:
     """Parse bounded compound clauses in either order without dropping constraints."""
-    text = re.sub(r"^(?:find(?: me)?|show(?: me)?|recommend(?: me)?)\s+", "",
-                  query.strip(), flags=re.I)
+    text = conversational_text(query)
     text = re.sub(r"^discover\s*:\s*", "", text, flags=re.I)
+    text = normalize_period_phrasing(text)
     result: dict[str, Any] = {"state": "unsupported", "facets": [],
                               "era": None, "artist": "", "route": None}
     if not text or len(text) > 160 or set(_words(text).split()) & NEGATIVE:
@@ -270,10 +310,13 @@ def interpret_plan(query: str) -> dict[str, Any]:
     )
     artist = ""
     explicit_albums = False
+    explicit_tracks = False
     if relation:
         text, artist = relation.groups()
         text = text.strip()
         explicit_albums = bool(re.fullmatch(r"albums\s+(?:by|from)\s+(?:artists|bands)",
+                                            text, re.I))
+        explicit_tracks = bool(re.fullmatch(r"(?:songs|tracks)\s+(?:by|from)\s+(?:artists|bands)",
                                             text, re.I))
         artist = artist.strip()
         # A recognized final occasion can follow the seed. Keep it as evidence
@@ -281,13 +324,14 @@ def interpret_plan(query: str) -> dict[str, Any]:
         occasion = re.search(r"(?:\s*,\s*|\s+)for\s+(.+)$", artist, re.I)
         if occasion and _concept("occasion", _words(occasion[1])):
             artist = artist[:occasion.start()].strip()
-            text = ("music" if explicit_albums else text) + " for " + occasion[1]
+            text = ("music" if explicit_albums or explicit_tracks else text) + " for " + occasion[1]
         if (not artist or len(artist) > 80 or "," in artist
                 or re.search(r"\b(?:similar to|from|released in|with|and|or|but|during|for|"
                              r"in (?:the )?\d{4}s?)\b", artist, re.I)):
             return result
-    if explicit_albums and re.fullmatch(r"albums\s+(?:by|from)\s+(?:artists|bands)",
-                                        text, re.I):
+    if (explicit_albums or explicit_tracks) and re.fullmatch(
+        r"(?:albums|songs|tracks)\s+(?:by|from)\s+(?:artists|bands)", text, re.I,
+    ):
         facets: list[dict[str, str]] = []
     else:
         if not artist:
@@ -300,11 +344,13 @@ def interpret_plan(query: str) -> dict[str, Any]:
             return result
         facets = intent["facets"]
     genre = next((f for f in facets if f["kind"] == "genre"), None)
-    if not (artist and (genre or explicit_albums) or
-            not artist and genre and era and len(facets) > 1):
+    context_requested = any(f["kind"] in ("mood", "occasion") for f in facets)
+    if not (artist and (genre or explicit_albums or explicit_tracks)
+            or not artist and era and context_requested):
         return result
+    route = ("related_tracks" if explicit_tracks else "related_albums") if artist else "library_genre_era"
     return {"state": "structured", "facets": facets, "era": era, "artist": artist,
-            "route": "related_albums" if artist else "library_genre_era"}
+            "route": route}
 
 
 # Broader taxonomy labels are supporting evidence only. They never satisfy

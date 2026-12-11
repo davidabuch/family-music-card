@@ -155,7 +155,6 @@ def test_compound_planner_complete_grammar(query, artist, era, route):
     "jazz from 1970s for dinner from 1980s",
     "rock similar to Eagles from 1973s",
     "albums by artists similar to Eagles or Fleetwood Mac from 1970s",
-    "songs by artists similar to Eagles from 1970s",
     "jazz from 1970s for a dinner party without vocals",
     "rock with strings from 1970s similar to Eagles", "only jazz similar to Miles Davis",
     "mellow rock from 1970s similar to Eagles with acoustic guitars",
@@ -274,3 +273,34 @@ def test_recommendation_genre_affinity_and_explicit_seasonal_context():
     assert context_search.seasonal_context("Christmas Song", [])
     assert not context_search.seasonal_context("Holiday", ["Rock"])
     assert not context_search.seasonal_context("Winter Song", ["Folk"])
+
+
+@pytest.mark.parametrize(("query", "genre", "mood", "occasion"), [
+    ("find upbeat 80s pop for driving", "pop", "upbeat", "road trip"),
+    ("90s alternative rock for a road trip", "alternative rock", None, "road trip"),
+    ("music from the seventies for a dinner party", None, None, "dinner party"),
+    ("give me some calm jazz from the sixties", "jazz", "relaxing", None),
+])
+def test_conversational_periods_preserve_complete_facets(query, genre, mood, occasion):
+    plan = context_search.interpret_plan(query)
+    assert plan["state"] == "structured"
+    assert {f["kind"]: f["concept"] for f in plan["facets"]} == {
+        kind: value for kind, value in (("genre", genre), ("mood", mood),
+                                       ("occasion", occasion)) if value
+    }
+    assert plan["era"]["to"] - plan["era"]["from"] == 9
+
+
+def test_explicit_track_plan_uses_artist_seed_and_period():
+    plan = context_search.interpret_plan("songs by artists similar to Eagles from 1970s")
+    assert plan["route"] == "related_tracks"
+    assert plan["artist"] == "Eagles"
+    assert plan["era"] == {"from": 1970, "to": 1979}
+    assert not plan["facets"]
+    assert context_search.interpret_plan("jazz from the 80s for dinner from 1970s")["state"] == "unsupported"
+
+
+def test_context_conversational_scaffolding_and_occasion():
+    assert context_search.interpret_context("find music to listen to while cooking")["facets"] == [
+        {"kind": "occasion", "value": "cooking", "concept": "cooking"},
+    ]

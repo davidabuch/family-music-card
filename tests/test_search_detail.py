@@ -1672,3 +1672,39 @@ def test_related_song_context_uses_metadata_and_title_diversity(monkeypatch):
     assert all(i["name"].startswith("Unknown Genre ") for i in data["related_tracks"][8:])
     assert calls.count("music/artists/top_tracks") == 4
 
+
+
+def test_related_song_era_uses_verified_album_tracks_only(monkeypatch):
+    album = item("album", "1", name="Original edition", year=1975, album_type="album")
+
+    def command(name, **args):
+        if name == "music/item_by_uri":
+            return item("artist", "10", name="Eagles")
+        assert args["provider_instance_id_or_domain"] == APPLE
+        if name == "music/artists/similar_artists":
+            return [item("artist", "20", name="Related")]
+        if name == "music/artists/artist_albums":
+            return [album, item("album", "2", year=1981, album_type="album")]
+        assert name == "music/albums/album_tracks" and args["item_id"] == "1"
+        return [item("track", "3", album=album), item("track", "4", ALEXIS, album=album),
+                item("track", "5", album=item("album", "99"))]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_plan("songs by artists similar to Eagles from 1970s", "david", "apple",
+                              source=APPLE, seed=f"{APPLE}://artist/10")
+    assert [x["uri"] for x in data["items"]] == [f"{APPLE}://track/3"]
+    assert data["items"][0]["plan_album"]["year"] == 1975
+    assert data["items"][0]["plan_evidence"]["matched"][0]["origin"] == "album_release_year"
+    assert data["sections"][0]["outside_era"] == 1
+
+
+def test_context_era_without_genre_never_invents_taxonomy(monkeypatch):
+    monkeypatch.setattr(server.client, "command",
+                        lambda *a, **k: pytest.fail("No implicit catalog access"))
+    query = "music from the seventies for a dinner party"
+    data = server.search_plan(query)
+    assert data["status"] == "choose_source" and not data["library_supported"]
+    assert server.search_plan(query, library=True)["status"] == "scope_unsupported"
+    assert server._plan_catalog_terms(data["plan"], APPLE) == [
+        "dinner party albums 1970s", "dinner party 1970s", "dinner party",
+    ]
