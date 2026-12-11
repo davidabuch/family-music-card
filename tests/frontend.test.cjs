@@ -1409,3 +1409,20 @@ test('native genre source remains explicit and rejects foreign catalog items',as
   await run('runGenreSearch(activeGenreIntent(),"","tracks",false,"apple_music--fixture")');
   assert.equal(run('state.searchResults.status'),"request_failed");
 });
+
+
+test('song and artist-based recommendations are displayed separately with safe provenance',()=>{
+  const {run}=standalone();
+  const markup=run(`renderDiscoveryMarkup({kind:"tracks",discovery:{data:{
+    status:"returned",tracks:[{uri:"apple_music--fixture://track/1",name:"Direct song"}],
+    related_anchor:{name:"A < B"},related_status:"returned",
+    related_tracks:[{uri:"apple_music--fixture://track/2",name:"Broader song",
+      recommendation_artist:{name:"Related < Artist"}}]}}})`);
+  assert.match(markup,/data-direct-discovery/);
+  assert.match(markup,/Similar songs \(1\)/);
+  assert.match(markup,/data-related-discovery/);
+  assert.match(markup,/Songs by related artists \(1\)/);
+  assert.match(markup,/not verified song-level similarity/);
+  assert.match(markup,/A &lt; B/);
+  assert.match(markup,/Related &lt; Artist/);
+});

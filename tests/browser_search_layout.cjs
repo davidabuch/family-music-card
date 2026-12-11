@@ -210,7 +210,9 @@ test("WebKit search results remain visible and scrollable above reduced viewport
                 catalog_choices:[{uri:nativeSong.uri,label:"Spotify"}],tracks:[nativeRelated],status:"returned"};
             } else json={selected:tracks[0],catalog:{uri:tracks[0].uri,label:"Apple Music · David"},
               catalog_choices:[{uri:tracks[0].uri,label:"Apple Music · David"}],
-              tracks:[tracks[1]],status:"returned"};
+              tracks:[tracks[1]],status:"returned",related_anchor:{name:"Fixture Artist"},
+              related_status:"returned",related_tracks:[{...tracks[2],
+                recommendation_artist:{name:"Related Artist"}}]};
           }
           if(url.pathname==="/api/search-detail"){
             if (url.searchParams.get("uri")===nativeSong.uri) {
@@ -347,7 +349,13 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(playRequests.length,0,"related song review must not play");
         await page.locator("#closeSearchDetail").click();
         await page.locator(".detail-selected-song").filter({hasText:tracks[0].name}).waitFor();
-        assert.equal(await page.locator('section[aria-label="Similar songs"] .playable').count(),1);
+        assert.equal(await page.locator('[data-direct-discovery] .playable').count(),1);
+        await page.locator('[data-related-discovery] .playable').first().click();
+        await page.locator(".detail-selected-song").filter({hasText:tracks[2].name}).waitFor();
+        assert.equal(playRequests.length,0,"related artist song review must not play");
+        await page.locator("#closeSearchDetail").click();
+        await page.locator(".detail-selected-song").filter({hasText:tracks[0].name}).waitFor();
+        assert.equal(await page.locator('[data-related-discovery] .playable').count(),1);
         await page.locator("#searchDetail .detail-play").filter({hasText:"Play song"}).click();
         await page.waitForFunction(()=>document.querySelector("#nowView").classList.contains("active"));
         assert.deepEqual(playRequests,[{queue_id:"fixture",media:tracks[0].uri}]);

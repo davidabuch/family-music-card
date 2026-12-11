@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.103";
+const APP_VERSION = "0.2.104";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1227,6 +1227,8 @@ function searchItemMarkup(item, row = false, showSource = false) {
     escapeHtml(status) + '</div>' : "";
   const sourceLabel = showSource ? '<div class="search-edition">' + escapeHtml(searchSourceLabel(item)) + '</div>' : "";
   const contextEvidence=contextEvidenceMarkup(item)+planEvidenceMarkup(item)+
+    (item.recommendation_artist?.name?'<div class="search-edition">From related artist: '+
+      escapeHtml(item.recommendation_artist.name)+'</div>':"")+
     (item.seed_library_mapping===true?'<div class="search-edition">Linked in shared library</div>':"");
   if (!sources.length && !version && !availability && !sourceLabel && !contextEvidence) return itemMarkup(item, row);
   const options = sources.length > 1
@@ -1521,11 +1523,21 @@ function renderDiscoveryMarkup(context) {
     request_failed:label + " unavailable. Try again later.",
     unsupported:"This music service does not provide " + label.toLowerCase() + " through Music Assistant."};
   const note = discovery.loading ? "Finding " + label.toLowerCase() + "…" : discovery.error || notes[data?.status] || "";
+  const broader = !isArtist && Array.isArray(data?.related_tracks)?data.related_tracks:[];
+  const broaderNote = {limited:"Some related artist listings could not be retrieved.",
+    request_failed:"Related artist songs are temporarily unavailable.",
+    unverified_artist:"No single verified artist link for broader discovery.",
+    empty_or_unconfirmed:"No additional related artist songs returned."}[data?.related_status]||"";
   return '<section class="artist-listing" data-discovery-list aria-label="' + label + '"><h3>' + label + '</h3>' +
     (sources ? '<div class="artist-sources">' + sources + '</div>' : '') +
     (note ? '<p class="detail-notice">' + escapeHtml(note) + '</p>' : '') +
     (data?.[key]?.length ? '<p class="detail-notice">Recommendations returned for this ' + noun + '.</p>' +
-      searchSection(label + " (" + data[key].length + ")",key,data[key],true) : '') +
+      '<div data-direct-discovery>'+searchSection(label + " (" + data[key].length + ")",key,data[key],true)+'</div>' : '') +
+    (!isArtist&&broaderNote?'<p class="detail-notice">'+escapeHtml(broaderNote)+'</p>':"")+
+    (broader.length?'<div data-related-discovery><p class="detail-notice">Explore top songs from artists related to '+
+      escapeHtml(data.related_anchor?.name||"the credited artist")+
+      '. Artist relationships are not verified song-level similarity.</p>'+
+      searchSection("Songs by related artists ("+broader.length+")","tracks",broader,true)+'</div>':"")+
     (!discovery.loading && (discovery.error || data?.status === "request_failed")
       ? '<button type="button" class="artist-source" id="discoverSongs">Retry ' + label.toLowerCase() + '</button>' : '') + '</section>';
 }
@@ -1542,10 +1554,16 @@ function wireDiscovery(body,context) {
   }));
   const key = context.kind === "artists" ? "artists" : "tracks";
   const items = discovery?.data?.[key] || [];
-  const section = body.querySelector('[data-discovery-list] [data-search-kind]');
+  const section = body.querySelector('[data-direct-discovery] [data-search-kind]');
   if (section && items.length) wirePlayable(section,[items],null,media=>{
     if (state.searchDetail !== context || searchScopeKey() !== context.key) return;
     return openSearchDetail(media,key,{parent:context});
+  });
+  const broader = body.querySelector('[data-related-discovery] [data-search-kind]');
+  const related = key==="tracks" && discovery?.data?.related_tracks || [];
+  if (broader && related.length) wirePlayable(broader,[related],null,media=>{
+    if (state.searchDetail !== context || searchScopeKey() !== context.key) return;
+    return openSearchDetail(media,"tracks",{parent:context});
   });
 }
 
