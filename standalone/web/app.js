@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.104";
+const APP_VERSION = "0.2.105";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1536,7 +1536,7 @@ function renderDiscoveryMarkup(context) {
     (!isArtist&&broaderNote?'<p class="detail-notice">'+escapeHtml(broaderNote)+'</p>':"")+
     (broader.length?'<div data-related-discovery><p class="detail-notice">Explore top songs from artists related to '+
       escapeHtml(data.related_anchor?.name||"the credited artist")+
-      '. Artist relationships are not verified song-level similarity.</p>'+
+      '. Shared reported genre labels can improve ranking; seasonal songs and repeated seed titles are filtered when appropriate. Artist relationships are not verified song-level similarity.</p>'+
       searchSection("Songs by related artists ("+broader.length+")","tracks",broader,true)+'</div>':"")+
     (!discovery.loading && (discovery.error || data?.status === "request_failed")
       ? '<button type="button" class="artist-source" id="discoverSongs">Retry ' + label.toLowerCase() + '</button>' : '') + '</section>';
