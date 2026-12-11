@@ -297,7 +297,8 @@ def test_explicit_track_plan_uses_artist_seed_and_period():
     assert plan["artist"] == "Eagles"
     assert plan["era"] == {"from": 1970, "to": 1979}
     assert not plan["facets"]
-    assert context_search.interpret_plan("jazz from the 80s for dinner from 1970s")["state"] == "unsupported"
+    conflict = context_search.interpret_plan("jazz from the 80s for dinner from 1970s")
+    assert conflict["state"] == "unsupported"
 
 
 def test_context_conversational_scaffolding_and_occasion():

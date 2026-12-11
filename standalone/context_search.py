@@ -348,7 +348,9 @@ def interpret_plan(query: str) -> dict[str, Any]:
     if not (artist and (genre or explicit_albums or explicit_tracks)
             or not artist and era and context_requested):
         return result
-    route = ("related_tracks" if explicit_tracks else "related_albums") if artist else "library_genre_era"
+    route = "library_genre_era"
+    if artist:
+        route = "related_tracks" if explicit_tracks else "related_albums"
     return {"state": "structured", "facets": facets, "era": era, "artist": artist,
             "route": route}
 
