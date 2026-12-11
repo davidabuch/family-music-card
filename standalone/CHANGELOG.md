@@ -1,3 +1,9 @@
+## 0.2.104 — Broader song discovery with explicit relationship evidence
+
+- Preserve direct Music Assistant song recommendations. When fewer than eight are returned on Apple Music, supplement separately with up to twelve top songs by up to four natively related artists.
+- Resolve only a single exact credited native artist or one verified mapping from its linked library record, never a name guess. Keep selected-account playable URIs and do not silently switch provider. Interleave artists and omit repeated title/credit suggestions without merging playback identities.
+- Distinguish related-artist top songs from direct song similarity, handle sparse/failed/unsupported sources, preserve explicit review and playback.
+
 ## 0.2.103 — Native genre discovery and item evidence
 
 - Offer exact streaming account choices for genre songs, artists, albums and genre+era albums, alongside existing shared library taxonomy.

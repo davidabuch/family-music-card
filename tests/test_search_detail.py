@@ -289,7 +289,9 @@ def test_similar_tracks_exact_scope_and_no_queue_commands(monkeypatch):
     assert calls == [
         ("music/item_by_uri", {"uri": f"{APPLE}://track/seed", "allow_update_metadata": False}),
         ("music/tracks/similar_tracks", {"item_id": "seed",
-                                        "provider_instance_id_or_domain": APPLE, "limit": 25}),
+                                        "provider_instance_id_or_domain": APPLE, "limit": 25,
+                                        "preferred_provider_instances": [APPLE],
+                                        "allow_lookup": False}),
     ]
     with pytest.raises(ValueError):
         server.search_discovery(f"{ALEXIS}://track/seed", "david", "apple")
@@ -1405,3 +1407,137 @@ def test_shared_taxonomy_is_not_item_genre_evidence(monkeypatch):
     assert result["items"][1]["plan_evidence"]["missing"] == [
         {"kind": "genre", "value": "classical"},
     ]
+
+
+def _song_credit(name, ident, source=APPLE):
+    return {"name": name, "uri": f"{source}://artist/{ident}"}
+
+
+def _related_song(ident, artist, name=None, source=APPLE, **extra):
+    return item("track", ident, source, name=name or f"Song {ident}",
+                artists=[artist], **extra)
+
+
+def test_sparse_apple_song_expands_verified_related_artists_without_relabeling(monkeypatch):
+    credit = _song_credit("Seed Artist", "101", "library")
+    seed = _related_song("1", credit, "Seed Song")
+    linked = item("artist", "1001", uri=credit["uri"], name=credit["name"])
+    direct = _related_song("2", _song_credit("Other Artist", "1002"))
+    artists = [item("artist", str(i), name=f"Related {i}") for i in range(2001, 2006)]
+    artists.insert(0, item("artist", "999", ALEXIS))
+    calls = []
+
+    def command(name, **args):
+        calls.append((name, args))
+        if name == "music/item_by_uri":
+            return linked if args["uri"] == credit["uri"] else seed
+        if name == "music/tracks/similar_tracks":
+            assert args["preferred_provider_instances"] == [APPLE]
+            assert args["allow_lookup"] is False
+            return [direct]
+        assert args["provider_instance_id_or_domain"] == args["provider_filter"] == APPLE
+        if name == "music/artists/similar_artists":
+            assert args["item_id"] == "1001"
+            return artists
+        assert name == "music/artists/top_tracks"
+        ident = args["item_id"]
+        assert int(ident) in range(2001, 2005)
+        artist = _song_credit(f"Related {ident}", ident)
+        return [seed, direct, _related_song("999", artist, source=ALEXIS)] + [
+            _related_song(ident + str(i), artist,
+                          uri=f"library://track/{ident}{i}" if i == 0
+                          else f"apple_music://track/{ident}{i}")
+            for i in range(5)
+        ]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{APPLE}://track/1", "david", "apple")
+    assert data["status"] == "returned" and len(data["tracks"]) == 1
+    assert data["tracks"][0]["uri"] == f"{APPLE}://track/2"
+    assert data["related_anchor"] == {"uri": f"{APPLE}://artist/1001", "name": "Seed Artist"}
+    assert data["related_status"] == "returned"
+    assert len(data["related_tracks"]) == 12
+    assert [i["recommendation_artist"]["name"] for i in data["related_tracks"][:4]] == [
+        f"Related {i}" for i in range(2001, 2005)
+    ]
+    assert all(i["uri"].startswith(APPLE + "://track/") for i in data["related_tracks"])
+    assert len({i["uri"] for i in data["related_tracks"]}) == 12
+    assert len(calls) == 8
+
+
+@pytest.mark.parametrize("credit", [
+    _song_credit("Unresolved", "Unresolved"),
+    _song_credit("Foreign", "1001", ALEXIS),
+    _song_credit("Ambiguous", "1", "library"),
+])
+def test_sparse_song_never_guesses_an_unverified_artist(monkeypatch, credit):
+    calls = []
+
+    def command(name, **args):
+        calls.append(name)
+        if name == "music/item_by_uri":
+            if args["uri"].startswith("library://"):
+                row = item("artist", "1001", uri=credit["uri"], name=credit["name"])
+                row["provider_mappings"].append({
+                    "provider_instance": APPLE, "item_id": "1002", "available": True,
+                })
+                return row
+            return _related_song("1", credit)
+        assert name == "music/tracks/similar_tracks"
+        return []
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{APPLE}://track/1", "david")
+    assert data["status"] == "empty_or_unconfirmed"
+    assert data["related_status"] == "unverified_artist"
+    assert not data["related_tracks"]
+    assert len(calls) == (3 if credit["uri"].startswith("library://") else 2)
+
+
+def test_song_expansion_budget_and_partial_failure_keep_direct_and_other_results(monkeypatch):
+    credit = _song_credit("Seed", "1001")
+    direct = _related_song("2", _song_credit("Direct", "1002"))
+
+    def command(name, **args):
+        if name == "music/item_by_uri":
+            return _related_song("1", credit)
+        if name == "music/tracks/similar_tracks":
+            return [direct]
+        if name == "music/artists/similar_artists":
+            return [item("artist", "2001", name="Related A"),
+                    item("artist", "2002", name="Related B")]
+        assert name == "music/artists/top_tracks"
+        if args["item_id"] == "2001":
+            raise server.MAError("temporary")
+        return [_related_song("3", _song_credit("Related B", "2002")),
+                _related_song("4", _song_credit("Related B", "2002"), "Song 3")]
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_discovery(f"{APPLE}://track/1", "david")
+    assert len(data["tracks"]) == len(data["related_tracks"]) == 1
+    assert data["status"] == "returned" and data["related_status"] == "limited"
+    assert [s["status"] for s in data["related_sections"]] == ["request_failed", "returned"]
+    monkeypatch.setattr(server.time, "monotonic", lambda: 100)
+    result = {"tracks": [direct], "selected": _related_song("1", credit)}
+    server._expand_related_songs(result, _related_song("1", credit), APPLE,
+                                 f"{APPLE}://track/1", 99)
+    assert result["related_status"] == "limited" and not result["related_tracks"]
+
+
+def test_full_native_song_list_does_not_expand_and_spotify_does_not_switch(monkeypatch):
+    for source, profile, count in ((APPLE, "david", 8), (SPOTIFY, "kaelah", 1)):
+        calls = []
+        credit = _song_credit("Seed", "1001", source)
+
+        def command(name, **args):
+            calls.append(name)
+            if name == "music/item_by_uri":
+                return _related_song("1", credit, source=source)
+            assert name == "music/tracks/similar_tracks"
+            return [_related_song(str(i), credit, source=source) for i in range(2, count + 2)]
+
+        monkeypatch.setattr(server.client, "command", command)
+        result = server.search_discovery(f"{source}://track/1", profile)
+        assert len(result["tracks"]) == count and len(calls) == 2
+        assert not result["related_tracks"]
+        assert result["related_status"] == ("not_needed" if source == APPLE else "unsupported")

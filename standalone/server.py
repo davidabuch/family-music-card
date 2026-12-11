@@ -39,6 +39,7 @@ try:
     )
     from standalone.search_engine import (
         SearchCache,
+        canonical,
         enhanced_search,
         is_name_only_apple_artist,
         media_query,
@@ -57,6 +58,7 @@ except ModuleNotFoundError:  # Direct execution inside the standalone App image.
     )
     from search_engine import (
         SearchCache,
+        canonical,
         enhanced_search,
         is_name_only_apple_artist,
         media_query,
@@ -94,7 +96,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.103"
+APP_VERSION = "0.2.104"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1872,6 +1874,147 @@ def _artist_source_label(source: str) -> str:
     return f"{service} · {owner.title()}" if owner else service
 
 
+def _song_relation_anchor(raw: dict[str, Any], source: str) -> dict[str, str] | None:
+    """Resolve only an actual credited artist, never a guessed catalog name."""
+    credits = raw.get("artists")
+    if not isinstance(credits, list) or len(credits) != 1:
+        return None
+    credit = credits[0]
+    if not isinstance(credit, dict):
+        return None
+    name = credit.get("name")
+    uri = credit.get("uri")
+    if not isinstance(name, str) or not name.strip() or not isinstance(uri, str):
+        return None
+    prefix = source.split("--")[0]
+    native = re.fullmatch(r"([a-zA-Z0-9_-]+)://artist/([0-9]+)", uri)
+    if not native:
+        return None
+    scheme, ident = native.groups()
+    if scheme == "library":
+        # MA resolves native tracks' artist credits to library equivalents.
+        # Read only this exact linked artist, solely to verify one native ID.
+        # Never search the shared library or treat it as account ownership.
+        linked = client.command("music/item_by_uri", uri=uri, allow_update_metadata=False)
+        if (not isinstance(linked, dict) or linked.get("uri") != uri
+                or linked.get("media_type") != "artist"
+                or canonical(linked.get("name")) != canonical(name)):
+            return None
+        ids = {m["item_id"] for m in _detail_mappings(linked, source)
+               if m.get("available") is True and m["item_id"].isdecimal()}
+        if len(ids) != 1:
+            return None
+        ident = next(iter(ids))
+    elif scheme not in (prefix, source):
+        return None
+    return {"uri": _detail_uri(source, "artist", ident), "name": name}
+
+
+def _discovery_title_key(item: dict[str, Any]) -> tuple[str, tuple[str, ...]] | None:
+    """Diversity filter, not a recording identity or playback substitution."""
+    name = canonical(item.get("name"))
+    artists = tuple(sorted({canonical(a.get("name")) for a in item.get("artists", [])
+                            if isinstance(a, dict) and a.get("name")}))
+    return (name, artists) if name and artists else None
+
+
+def _expand_related_songs(result: dict[str, Any], raw: dict[str, Any],
+                          source: str, chosen: str, deadline: float) -> None:
+    """Offer a separate artist-based discovery path when track results are sparse."""
+    result["related_tracks"] = []
+    result["related_sections"] = []
+    result["related_anchor"] = None
+    result["related_status"] = "not_needed"
+    if not source.startswith("apple_music--"):
+        result["related_status"] = "unsupported"
+        return
+    if len(result["tracks"]) >= 8:
+        return
+    result["related_status"] = "unverified_artist"
+    try:
+        anchor = _song_relation_anchor(raw, source)
+        if not anchor:
+            return
+        result["related_anchor"] = anchor
+        if time.monotonic() >= deadline:
+            result["related_status"] = "limited"
+            return
+        artists = client.command(
+            "music/artists/similar_artists",
+            item_id=anchor["uri"].rsplit("/", 1)[-1],
+            provider_instance_id_or_domain=source,
+            provider_filter=source, limit=25,
+        )
+        if not isinstance(artists, list):
+            raise MAError("Unexpected song-artist relation listing")
+    except (MAError, TimeoutError, ValueError, OSError):
+        result["related_status"] = "request_failed"
+        return
+    related = []
+    seen_artists = {anchor["uri"]}
+    for row in artists[:25]:
+        entry = _detail_item(row, source, "artist")
+        if (not entry or entry["search_availability"] != "reported_available"
+                or not entry["uri"].rsplit("/", 1)[-1].isdecimal()
+                or not entry.get("name") or entry["uri"] in seen_artists):
+            continue
+        seen_artists.add(entry["uri"])
+        related.append(entry)
+        if len(related) == 4:
+            break
+
+    # Top-track listings are a native artist relation, not acoustic similarity.
+    # The upstream controller can resolve rows to library equivalents. Only
+    # accept one verified mapping to the selected account, retaining its URI.
+    seen = {chosen, result["selected"]["uri"], *(i["uri"] for i in result["tracks"])}
+    titles = {key for item in [result["selected"], *result["tracks"]]
+              if (key := _discovery_title_key(item))}
+    groups = []
+    for artist in related:
+        provenance = {"uri": artist["uri"], "name": artist["name"]}
+        section = {**provenance, "status": "skipped_budget", "count": 0}
+        result["related_sections"].append(section)
+        if time.monotonic() >= deadline:
+            continue
+        try:
+            rows = client.command(
+                "music/artists/top_tracks",
+                item_id=artist["uri"].rsplit("/", 1)[-1],
+                provider_instance_id_or_domain=source, provider_filter=source,
+            )
+            if not isinstance(rows, list):
+                raise MAError("Unexpected related artist song listing")
+            group = []
+            for row in rows[:50]:
+                track = _detail_item(row, source, "track")
+                if (not track or track["search_availability"] != "reported_available"
+                        or not track.get("name") or track["uri"] in seen):
+                    continue
+                key = _discovery_title_key(track)
+                if not key or key in titles:
+                    continue
+                group.append({**track, "recommendation_artist": provenance})
+                seen.add(track["uri"])
+                titles.add(key)
+                if len(group) == 3:
+                    break
+            groups.append(group)
+            section["count"] = len(group)
+            section["status"] = "returned" if group else "empty_or_unconfirmed"
+        except (MAError, TimeoutError, ValueError, OSError):
+            section["status"] = "request_failed"
+    # Interleave top songs by artist so a single performer does not dominate.
+    result["related_tracks"] = [entry for row in zip_longest(*groups)
+                                for entry in row if entry is not None]
+    states = {s["status"] for s in result["related_sections"]}
+    result["related_status"] = (
+        "limited" if states & {"skipped_budget", "request_failed"} and result["related_tracks"]
+        else "request_failed" if states == {"request_failed"}
+        else "limited" if "skipped_budget" in states
+        else "returned" if result["related_tracks"] else "empty_or_unconfirmed"
+    )
+
+
 def search_discovery(uri: str, profile: str = "all", provider: str = "all",
                      source_hint: str = "", catalog: str = "") -> dict[str, Any]:
     """Read native artist or track relationships; never modify a queue."""
@@ -1924,6 +2067,7 @@ def search_discovery(uri: str, profile: str = "all", provider: str = "all",
     if kind == "artist" and listing_source.split("--")[0] == "spotify":
         result["status"] = "unsupported"
         return result
+    deadline = time.monotonic() + 10
     try:
         command = ("music/tracks/similar_tracks" if kind == "track"
                    else "music/artists/similar_artists")
@@ -1931,6 +2075,11 @@ def search_discovery(uri: str, profile: str = "all", provider: str = "all",
                 "limit": 25}
         if kind == "artist":
             args["provider_filter"] = listing_source
+        else:
+            # MA prefers this instance but can internally fall back to mapped
+            # providers. Only accept results mapped to the chosen catalog.
+            args["preferred_provider_instances"] = [listing_source]
+            args["allow_lookup"] = False
         items = client.command(command, **args)
         if not isinstance(items, list):
             raise MAError("Unexpected discovery listing")
@@ -1948,6 +2097,8 @@ def search_discovery(uri: str, profile: str = "all", provider: str = "all",
                             else "empty_or_unconfirmed")
     except (MAError, TimeoutError, ValueError, OSError):
         result["status"] = "request_failed"
+    if kind == "track":
+        _expand_related_songs(result, raw, listing_source, chosen, deadline)
     return result
 
 
