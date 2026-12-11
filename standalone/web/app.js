@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.108";
+const APP_VERSION = "0.2.109";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1217,8 +1217,9 @@ function contextEvidenceMarkup(entry) {
   const evidence=entry?.context_evidence;
   if (!evidence || !Array.isArray(evidence.matched) || !Array.isArray(evidence.missing)) return "";
   const parts=evidence.matched.map(m=>String(m.value)+" ("+
-    (m.origin==="category"?(m.category_name?"category: "+String(m.category_name):"category name"):"title")+
-    (m.match==="alias"?": "+String(m.phrase):"")+")");
+    (m.origin==="category"?(m.category_name?"category: "+String(m.category_name):"category name"):
+      m.origin==="description"?"provider description":"title")+
+    (m.match==="alias"||m.origin==="description"?": "+String(m.phrase):"")+")");
   const missing=evidence.missing.map(m=>String(m.value));
   return '<div class="search-edition context-evidence">'+escapeHtml(
     (parts.length?"Evidence: "+parts.join(" · "):"No matching facet evidence")+
@@ -2055,9 +2056,9 @@ function showCuratedResults(data,intent) {
     categoryGroup(intent.seed?"Other native categories":"Native categories",browseCategories);
   body.innerHTML='<div class="relation-intent curated-intent"><strong>Explore curated music</strong><p>'+
     escapeHtml(intent.seed|| (intent.mode==="stations"?"Recommended stations":"Genres & moods"))+
-    ' · Provider categories, playlists and personal stations. Name evidence is not verified mood, audio or genre classification.</p>'+
+    ' · Provider categories, playlists and personal stations. Title, category and provider description evidence is not verified mood, audio or genre classification.</p>'+
     (structured?'<p class="context-facets">Request: '+escapeHtml(semantic.facets.map(f=>f.kind+": "+f.value).join(" · "))+
-      '</p><p>Ranked by distinct request facets, then title evidence. Unconfirmed facets remain visible.</p>':"")+
+      '</p><p>Ranked by distinct request facets, then title evidence. Provider description matches are labeled separately. Unconfirmed facets remain visible.</p>':"")+
     (unsupported?'<p>Exclusions or strict constraints are not supported. Results below are browse choices only; use literal search to search the original text.</p>':"")+
     (semantic?.state==="name_only"?'<p>Full request not interpreted; only literal name-word matches are shown.</p>':"")+
     '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>'+
@@ -2084,7 +2085,8 @@ function showCuratedResults(data,intent) {
       '</strong><p>'+escapeHtml(source?.label||"")+' · Selected '+label+
       '. Playback is a separate action.</p>'+contextEvidenceMarkup(review)+'<button type="button" class="artist-source" id="playCurated">Play '+label+'</button></div>':"")+
     (!combined?categoryMarkup:"")+
-    (fullItems.length?searchSection("Name evidence for every facet","playlists",fullItems,true,0,true):"")+
+    (fullItems.length?searchSection(fullItems.some(item=>item.context_evidence?.matched?.some(m=>m.origin==="description"))?
+      "Text evidence for every facet":"Name evidence for every facet","playlists",fullItems,true,0,true):"")+
     (partialItems.length?searchSection(structured?"Partial facet evidence":"Names matching request words","playlists",partialItems,true,0,true):"")+
     (browseItems.length?searchSection(intent.seed?"Other provider "+label+"s":"Provider "+label+"s","playlists",browseItems,true,0,true):"")+
     (combined&&categoryMarkup?'<details class="combined-category-options"><summary>Browse individual categories</summary>'+categoryMarkup+'</details>':"")+
@@ -2260,7 +2262,7 @@ function showPlanResults(data,intent) {
     (facets.length?'<p class="plan-facets">Request: '+escapeHtml(facets.join(" · "))+'</p>':"")+
     '<p>Native related-artist links, reported album years and genre labels are distinct evidence. Mood and occasion are not verified by album metadata. Results are not guaranteed musical matches.</p>'+
     (trackRoute?'<p>Song results are from verified album editions. The reported album release year is not necessarily the original recording year.</p>':"")+
-    (playlistMode?'<p>Playlist titles can indicate a decade, style, mood or occasion. The actual contents and recording years are unverified. Context mismatches are ranked below other candidates.</p>':"")+
+    (playlistMode?'<p>Playlist titles and provider descriptions can indicate a decade, style, mood or occasion. The actual contents and recording years are unverified. Context mismatches are ranked below other candidates.</p>':"")+
     '<button type="button" class="artist-source" id="literalSearch">Search original text instead</button></div>'+
     (sourceButtons?'<div class="artist-sources" aria-label="Compound discovery sources">'+sourceButtons+'</div>':"")+
     (notes[status]?'<p class="detail-notice">'+escapeHtml(notes[status])+'</p>':"")+

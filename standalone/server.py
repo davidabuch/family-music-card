@@ -6,6 +6,7 @@ It does not require Home Assistant credentials or a Home Assistant session.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import mimetypes
@@ -100,7 +101,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.108"
+APP_VERSION = "0.2.109"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1348,6 +1349,16 @@ def _era_playlist_terms(query: str, plan: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(candidates))
 
 
+def _playlist_context_description(raw: dict[str, Any]) -> str:
+    metadata = raw.get("metadata")
+    value = metadata.get("description") if isinstance(metadata, dict) else None
+    if not isinstance(value, str):
+        return ""
+    # Bound provider text and strip markup. Return only facet evidence, not
+    # raw descriptions, to the client.
+    return re.sub(r"<[^>]{0,500}>", " ", html.unescape(value[:2400])).strip()
+
+
 def _search_curated_catalog(result: dict[str, Any], source: str, query: str,
                             deadline: float, terms: list[str] | None = None) -> None:
     """Playlist-only search on one selected native instance, never the shared library."""
@@ -1366,7 +1377,7 @@ def _search_curated_catalog(result: dict[str, Any], source: str, query: str,
         section = {"query": term, "status": "skipped_budget", "count": 0}
         catalog["sections"].append(section)
         # A successful native search does not prove full provider coverage.
-        # Do not issue a second query once enough full-title evidence exists.
+        # Do not issue another query once enough complete text evidence exists.
         if len([x for x in by_uri.values()
                 if not x["context_evidence"]["missing"] and not x.get("context_conflicts")]) >= 3:
             section["status"] = "skipped_sufficient"
@@ -1401,6 +1412,7 @@ def _search_curated_catalog(result: dict[str, Any], source: str, query: str,
                     continue
                 seen.add(entry["uri"])
                 entry["matched_terms"] = _curated_name_matches(str(entry["name"]), query)
+                entry["_context_description"] = _playlist_context_description(row)
                 entries.append(entry)
             rank_context(entries, intent)
         except (MAError, TimeoutError, ValueError, OSError):
@@ -1418,6 +1430,7 @@ def _search_curated_catalog(result: dict[str, Any], source: str, query: str,
             existing["catalog_queries"].append(term)
     entries = list(by_uri.values())
     rank_context(entries, intent)
+    catalog["description_count"] = sum(bool(x.pop("_context_description", "")) for x in entries)
     catalog["unique_count"] = len(entries)
     result["items"] = entries
     catalog["returned_count"] = len(entries)

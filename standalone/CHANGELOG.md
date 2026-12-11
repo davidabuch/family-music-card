@@ -1,3 +1,8 @@
+## 0.2.109 — Provider description context evidence
+
+- Use bounded native playlist descriptions already supplied by Music Assistant to fill missing contextual facets, without treating description text as acoustic or recording-year verification. Explicit decade mentions may provide description-period evidence for decade requests only.
+- Preserve title and category evidence, negative-title protection, seasonal and conflicting-title period demotion, same-account selection and bounded read budgets. Do not send raw descriptions to the browser.
+
 ## 0.2.108 — Contextual playlist discovery for era requests
 
 - Offer explicit same-account album or contextual playlist discovery for combined mood/genre/occasion and release-period requests. Keep playlist title-period evidence distinct from verified album release years.
