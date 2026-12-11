@@ -1,3 +1,9 @@
+## 0.2.108 — Contextual playlist discovery for era requests
+
+- Offer explicit same-account album or contextual playlist discovery for combined mood/genre/occasion and release-period requests. Keep playlist title-period evidence distinct from verified album release years.
+- Rank explicit seasonal and conflicting-period titles below other context matches; expose the mismatch rather than claiming verified listening suitability. Recognize bounded soft/gentle music title aliases.
+- Preserve original-first bounded retrieval, exact native identities and explicit review before playlist playback.
+
 ## 0.2.107 — Conversational search and related songs by era
 
 - Interpret bounded conversational prefixes, familiar decade shorthand and spelled-out decades, flexible period placement and context-only era searches without inventing a genre.

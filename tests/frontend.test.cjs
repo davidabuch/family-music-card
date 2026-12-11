@@ -1451,3 +1451,37 @@ test('conversational phrasing preserves title escapes and comparative mood',()=>
   assert.equal(run('parsePlanIntent("Hotel California")'),null);
   assert.equal(run('parsePlanIntent("Summer of 69")'),null);
 });
+
+
+test('era playlist mode rejects foreign URI and preserves title-only period provenance',async()=>{
+  const {run}=standalone();
+  run(`state.view="search";state.searchProfile="david";
+    $("#searchInput").value="find upbeat 80s pop for driving";
+    showPlanResults=()=>{};
+    globalThis.URLSearchParams=class {constructor(v){this.v=v}toString(){return JSON.stringify(this.v)}};
+    api=async path=>{
+      const p=JSON.parse(path.split("?")[1]);
+      const source={id:"apple_music--fixture",supported:true};
+      const queries=[p.q,"80s pop upbeat road trip","1980s pop"];
+      return {query:p.q,profile:p.profile,provider:p.provider,playlist_mode:true,
+        plan:{route:"library_genre_era",facets:[{kind:"genre",concept:"pop"},{kind:"mood",concept:"upbeat"},
+          {kind:"occasion",concept:"road trip"}],era:{from:1980,to:1989},artist:""},
+        sources:[source],source,seeds:[],artists:[],sections:[],selected:null,genre:null,
+        items:[{uri:source.id+"://playlist/pl.one",catalog_queries:[queries[0]]}],
+        catalog:{sections:queries.map(query=>({query,status:"returned"})),unique_count:1,returned_count:1},
+        status:"returned"};
+    };
+  `);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture",playlists:true})');
+  assert.equal(run('state.searchResults.status'),"returned");
+  run(`const validEraPlaylist=api;
+    api=async path=>{const data=await validEraPlaylist(path);
+      data.items[0].uri="apple_music--foreign://playlist/pl.one";return data};
+  `);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture",playlists:true})');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+  run(`api=async path=>{const data=await validEraPlaylist(path);
+    data.items[0].catalog_queries=["foreign"];return data};`);
+  await run('runPlanSearch(activePlanIntent(),{source:"apple_music--fixture",playlists:true})');
+  assert.equal(run('state.searchResults.status'),"request_failed");
+});
