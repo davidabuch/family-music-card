@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.105";
+const APP_VERSION = "0.2.106";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1205,6 +1205,7 @@ function planEvidenceMarkup(item) {
   const origins={genre_metadata:"provider genre",library_taxonomy:"library genre",
     library_metadata:"library item genre",release_year:"reported release year",native_relation:"native similar artist"};
   const matched=evidence.matched.map(m=>String(m.value)+" ("+
+    (m.match==="subgenre"?"subgenre of requested style; ":"")+
     (origins[m.origin]||"evidence")+": "+String(m.phrase)+")");
   const missing=evidence.missing.map(m=>String(m.value));
   const supporting=Array.isArray(evidence.supporting)?evidence.supporting.filter(m=>m.kind==="genre_family")
@@ -1228,7 +1229,8 @@ function searchItemMarkup(item, row = false, showSource = false) {
   const sourceLabel = showSource ? '<div class="search-edition">' + escapeHtml(searchSourceLabel(item)) + '</div>' : "";
   const contextEvidence=contextEvidenceMarkup(item)+planEvidenceMarkup(item)+
     (item.recommendation_artist?.name?'<div class="search-edition">From related artist: '+
-      escapeHtml(item.recommendation_artist.name)+'</div>':"")+
+      escapeHtml(item.recommendation_artist.name)+
+      (item.recommendation_genre_overlap===true?" · Shared genre label or family":"")+'</div>':"")+
     (item.seed_library_mapping===true?'<div class="search-edition">Linked in shared library</div>':"");
   if (!sources.length && !version && !availability && !sourceLabel && !contextEvidence) return itemMarkup(item, row);
   const options = sources.length > 1
@@ -1536,7 +1538,7 @@ function renderDiscoveryMarkup(context) {
     (!isArtist&&broaderNote?'<p class="detail-notice">'+escapeHtml(broaderNote)+'</p>':"")+
     (broader.length?'<div data-related-discovery><p class="detail-notice">Explore top songs from artists related to '+
       escapeHtml(data.related_anchor?.name||"the credited artist")+
-      '. Shared reported genre labels can improve ranking; seasonal songs and repeated seed titles are filtered when appropriate. Artist relationships are not verified song-level similarity.</p>'+
+      '. Artist relationships and genre overlap are not verified song-level similarity.</p>'+
       searchSection("Songs by related artists ("+broader.length+")","tracks",broader,true)+'</div>':"")+
     (!discovery.loading && (discovery.error || data?.status === "request_failed")
       ? '<button type="button" class="artist-source" id="discoverSongs">Retry ' + label.toLowerCase() + '</button>' : '') + '</section>';
@@ -1851,7 +1853,8 @@ function showGenreResults(data,intent) {
   ) + '</p>' : "";
   const summary=data?.evidence_summary;
   const metadata=summary&&items.length?'<p class="detail-notice genre-metadata">'+escapeHtml(
-    summary.exact+" exact genre labels · "+summary.broader+" broader labels · "+
+    summary.exact+" exact genre labels · "+(summary.subgenre||0)+" matching subgenres · "+
+    summary.broader+" broader labels · "+
     summary.unconfirmed+" unconfirmed. Item metadata is not audio classification.")+'</p>':"";
   const catalog=source&&data?.catalog?'<p class="detail-notice genre-catalog">'+escapeHtml(
     data.catalog.sections.map(s=>s.query+": "+s.count+" of "+s.scanned+" scanned ("+s.status.replaceAll("_"," ")+")").join(" · ")+

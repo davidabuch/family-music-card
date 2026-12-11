@@ -1426,3 +1426,13 @@ test('song and artist-based recommendations are displayed separately with safe p
   assert.match(markup,/A &lt; B/);
   assert.match(markup,/Related &lt; Artist/);
 });
+
+
+test('genre evidence identifies narrower style as subgenre rather than exact label',()=>{
+  const {run}=standalone();
+  const markup=run(`planEvidenceMarkup({plan_evidence:{matched:[
+    {kind:"genre",value:"soul",match:"subgenre",origin:"genre_metadata",phrase:"Neo Soul"}],
+    missing:[],supporting:[]}})`);
+  assert.match(markup,/subgenre of requested style/);
+  assert.match(markup,/Neo Soul/);
+});

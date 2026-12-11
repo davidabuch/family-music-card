@@ -1358,7 +1358,7 @@ def test_native_genre_ranks_own_metadata_and_never_uses_foreign_records(monkeypa
     assert data["scope"] == "native_catalog" and data["source"]["id"] == APPLE
     assert len(calls) == 2 and calls[-1]["search_query"] == "smooth jazz"
     assert [i["name"] for i in data["items"]] == ["Verified", "Broad", "Unconfirmed"]
-    assert data["evidence_summary"] == {"exact": 1, "broader": 1, "unconfirmed": 1}
+    assert data["evidence_summary"] == {"exact": 1, "subgenre": 0, "broader": 1, "unconfirmed": 1}
     assert all(i["uri"].startswith(APPLE + "://" + media_type + "/") for i in data["items"])
     assert data["items"][1]["plan_evidence"]["missing"] == [
         {"kind": "genre", "value": "smooth jazz"},
@@ -1386,7 +1386,7 @@ def test_explicit_unknown_native_genre_uses_exact_metadata_and_era(monkeypatch):
     assert [i["uri"] for i in data["items"]] == [
         f"{SPOTIFY}://album/1", f"{SPOTIFY}://album/3",
     ]
-    assert data["evidence_summary"] == {"exact": 1, "broader": 0, "unconfirmed": 1}
+    assert data["evidence_summary"] == {"exact": 1, "subgenre": 0, "broader": 0, "unconfirmed": 1}
 
 
 def test_shared_taxonomy_is_not_item_genre_evidence(monkeypatch):
@@ -1402,7 +1402,7 @@ def test_shared_taxonomy_is_not_item_genre_evidence(monkeypatch):
     monkeypatch.setattr(server.client, "command", command)
     result = server.search_genre("classical", genre_id="12")
     assert [i["name"] for i in result["items"]] == ["Verified", "Unconfirmed"]
-    assert result["evidence_summary"] == {"exact": 1, "broader": 0, "unconfirmed": 1}
+    assert result["evidence_summary"] == {"exact": 1, "subgenre": 0, "broader": 0, "unconfirmed": 1}
     assert result["items"][0]["plan_evidence"]["matched"][0]["origin"] == "library_metadata"
     assert result["items"][1]["plan_evidence"]["missing"] == [
         {"kind": "genre", "value": "classical"},
@@ -1543,52 +1543,58 @@ def test_full_native_song_list_does_not_expand_and_spotify_does_not_switch(monke
         assert result["related_status"] == ("not_needed" if source == APPLE else "unsupported")
 
 
-def test_related_song_context_uses_metadata_and_title_diversity(monkeypatch):
+def test_related_songs_omit_seasonal_and_repeated_titles_and_rank_genre(monkeypatch):
     credit = _song_credit("Seed", "1001")
-    seed = _related_song("1", credit, "Seed Song", metadata={"genres": ["Jazz", "Music"]})
-    direct = _related_song("2", _song_credit("Direct", "1002"), "Christmas direct")
-    artists = [
-        item("artist", str(i), name=f"Related {i}", metadata={"genres": genres})
-        for i, genres in [(2001, ["Music"]), (2002, []), (2003, ["Pop"]),
-                          (2004, []), (2005, ["Jazz"])]
-    ]
-    calls = []
-
+    a = _song_credit("Related A", "2001")
+    b = _song_credit("Related B", "2002")
+    direct = _related_song("2", a, "Original Recommendation")
+    seed = _related_song("1", credit, "Seed Song", metadata={"genres": ["Jazz"]})
     def command(name, **args):
-        calls.append(name)
         if name == "music/item_by_uri":
             return seed
         if name == "music/tracks/similar_tracks":
             return [direct]
         if name == "music/artists/similar_artists":
-            return artists
-        assert name == "music/artists/top_tracks"
-        ident = args["item_id"]
-        artist = _song_credit(f"Related {ident}", ident)
-        return [
-            _related_song(ident + "1", artist, "Seed Song"),
-            _related_song(ident + "2", artist, "Christmas Tune"),
-            _related_song(ident + "3", artist, "Winter Tune", metadata={"genres": ["Holiday"]}),
-            _related_song(ident + "4", artist, "Quiet Tune",
-                          album={"name": "Christmas Album"}),
-            _related_song(ident + "5", artist, "Unknown Genre"),
-            _related_song(ident + "6", artist, "Holiday", metadata={"genres": ["Jazz"]}),
-            _related_song(ident + "7", artist, "Another Tune", metadata={"genres": ["Jazz"]}),
-        ]
+            return [item("artist", "2001", name=a["name"], metadata={"genres": ["Pop"]}),
+                    item("artist", "2002", name=b["name"], metadata={"genres": ["Bebop"]})]
+        if args["item_id"] == "2002":
+            return [
+                _related_song("3", b, "Seasonal Song", metadata={"genres": ["Holiday"]}),
+                _related_song("4", b, "Jingle Bell Rock"),
+                _related_song("40", b, "Album Context",
+                              album={"name": "Christmas Album"}),
+                _related_song("5", b, "Seed Song"),
+                _related_song("6", b, "Original Recommendation"),
+                _related_song("7", b, "Unknown Song"),
+                _related_song("8", b, "Different Song", metadata={"genres": ["Pop"]}),
+                _related_song("9", b, "A Jazz Song", metadata={"genres": ["Hard Bop"]}),
+            ]
+        return [_related_song("10", a, "A Jazz Song"),
+                _related_song("11", a, "A Pop Song", metadata={"genres": ["Pop"]})]
 
     monkeypatch.setattr(server.client, "command", command)
     data = server.search_discovery(f"{APPLE}://track/1", "david", "apple")
-    assert [i["name"] for i in data["tracks"]] == ["Christmas direct"]
-    assert len(data["related_tracks"]) == 12
-    assert data["related_sections"][0]["name"] == "Related 2005"
-    assert len(data["related_sections"]) == 4
-    assert all(s["seasonal_omitted"] == 3 for s in data["related_sections"])
-    assert all(s["seed_title_omitted"] == 1 for s in data["related_sections"])
-    assert all(s["genre_overlap"] == 2 for s in data["related_sections"])
-    assert all(i["name"] == "Holiday" for i in data["related_tracks"][:4])
-    assert all(i["name"] == "Another Tune" for i in data["related_tracks"][4:8])
-    assert all(i["name"] == "Unknown Genre" for i in data["related_tracks"][8:])
-    assert calls.count("music/artists/top_tracks") == 4
+    assert [i["name"] for i in data["tracks"]] == ["Original Recommendation"]
+    assert [i["name"] for i in data["related_tracks"]] == [
+        "A Jazz Song", "A Pop Song", "Unknown Song", "Different Song",
+    ]
+    assert data["related_tracks"][0]["recommendation_genre_overlap"] is True
+    assert data["related_sections"][0]["name"] == "Related B"
+    assert data["related_sections"][0]["seasonal_excluded"] == 3
+    assert data["related_sections"][0]["repeated_title_excluded"] == 2
+
+
+def test_genre_summary_counts_subgenre_and_umbrella_separately(monkeypatch):
+    labels = ["Soul", "Neo Soul", "R&B/Soul", "Pop"]
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: {"artists": [
+        item("artist", str(i), name=label, metadata={"genres": [label]})
+        for i, label in enumerate(reversed(labels), 1)
+    ]})
+    data = server.search_genre("soul", "david", "apple", "artists", source=APPLE)
+    assert [i["name"] for i in data["items"]] == labels
+    assert data["evidence_summary"] == {
+        "exact": 1, "subgenre": 1, "broader": 1, "unconfirmed": 1,
+    }
 
 
 @pytest.mark.parametrize("seed", [
@@ -1615,4 +1621,4 @@ def test_related_song_seasonal_seed_keeps_seasonal_suggestions(monkeypatch, seed
     monkeypatch.setattr(server.client, "command", command)
     data = server.search_discovery(f"{APPLE}://track/1", "david", "apple")
     assert [i["name"] for i in data["related_tracks"]] == ["Christmas Tune", "Ordinary Song"]
-    assert data["related_sections"][0]["seasonal_omitted"] == 0
+    assert data["related_sections"][0]["seasonal_excluded"] == 0

@@ -1,3 +1,8 @@
+## 0.2.106 — Explicit genre hierarchy and diversified recommendations
+
+- Recognize specific subgenres as evidence for broader genres, keeping exact labels, narrower matching styles and combined service categories distinct.
+- Improve broader related-song ranking using actual genre-family overlap and title diversity, retaining the seasonal seed/album checks and original direct recommendations introduced in 0.2.105.
+
 ## 0.2.105 — Context-aware related song ranking
 
 - Preserve direct recommendations unchanged. In broader artist-based discovery, prioritize actual overlapping genre labels within the bounded native relations, without treating missing metadata as negative proof.
