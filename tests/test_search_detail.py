@@ -1654,7 +1654,8 @@ def test_related_song_context_uses_metadata_and_title_diversity(monkeypatch):
                           album={"name": "Christmas Album"}),
             _related_song(ident + "5", artist, f"Unknown Genre {ident}"),
             _related_song(ident + "6", artist, f"Holiday {ident}", metadata={"genres": ["Jazz"]}),
-            _related_song(ident + "7", artist, f"Another Tune {ident}", metadata={"genres": ["Jazz"]}),
+            _related_song(ident + "7", artist, f"Another Tune {ident}",
+                          metadata={"genres": ["Jazz"]}),
         ]
 
     monkeypatch.setattr(server.client, "command", command)
