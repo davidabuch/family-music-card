@@ -947,6 +947,8 @@ test('era intent supports exact release years and decades without guessing song 
   const {run} = standalone();
   const cases = [
     ["Eagles albums from the 1970s","Eagles",1970,1979],
+    ["Eagles albums from the 70s","Eagles",1970,1979],
+    ["Albums by Eagles from the seventies","Eagles",1970,1979],
     ["Show me albums by The Beatles released in 1969","The Beatles",1969,1969],
     ["1960s albums by The Beatles","The Beatles",1960,1969],
     ["Fleetwood Mac albums in 1977","Fleetwood Mac",1977,1977],
@@ -961,7 +963,7 @@ test('era intent supports exact release years and decades without guessing song 
   }
   for(const query of ["Beatles songs from the 1960s","Eagles albums from 1975s",
       "albums from 1970s","1970s rock","Eagles albums from 1970 to 1975",
-      "Hotel California","Eagles albums from the 70s","1970s albums by"]) {
+      "Hotel California","Eagles albums from 75s","1970s albums by"]) {
     assert.equal(run("parseEraIntent("+JSON.stringify(query)+")"),null,query);
   }
 });
