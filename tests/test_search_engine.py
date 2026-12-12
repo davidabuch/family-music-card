@@ -618,7 +618,8 @@ def test_explicit_media_query_preserves_scope_and_only_requested_kind(monkeypatc
         instance = "apple_music--qpuX24cG"
         return {"artists": [scoped_media("apple_music://artist/123", title, instance)],
                 "playlists": [scoped_media("apple_music://playlist/pl.123", title, instance)],
-                "tracks": [scoped_media("apple_music://track/123", title, instance, "Other Artist")]}
+                "tracks": [scoped_media("apple_music://track/123", title, instance,
+                                        "Other Artist")]}
 
     monkeypatch.setattr(server.client, "command", command)
     for query in ("playlist: A Shared Title", "playlist A Shared Title",

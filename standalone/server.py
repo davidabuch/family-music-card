@@ -2698,7 +2698,9 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
     upstream_calls = 0
     upstream_ms = 0.0
     scope_filtered = 0
-    reference_allowed = _search_reference_allowed(media_query(query)[1], profile, providers, domains)
+    reference_allowed = _search_reference_allowed(
+        media_query(query)[1], profile, providers, domains,
+    )
 
     def retrieve(term: str) -> dict[str, Any]:
         nonlocal upstream_calls, upstream_ms, scope_filtered
