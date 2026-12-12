@@ -579,6 +579,9 @@ def rank(query: str, results: dict[str, Any], limit: int,
 
 def variant(query: str) -> str | None:
     """At most one additional request, only after a weak initial result."""
+    if re.match(r"^[a-z][a-z0-9+._-]*://|^(?:spotify|apple_music)(?:--[a-z0-9_-]+)?:",
+                query, re.I):
+        return None
     if re.match(r"^the\s+", query, re.IGNORECASE):
         return re.sub(r"^the\s+", "", query, flags=re.IGNORECASE)
     normalized = canonical(query)

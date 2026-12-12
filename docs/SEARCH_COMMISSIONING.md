@@ -421,3 +421,27 @@ sets metadata.description; Spotify parsers.py 198–230 does not set playlist
 description. Candidate adds bounded same-source description evidence without
 extra calls or transmitting raw descriptions. CI/live verification pending.
 Actual iPhone and audio not run.
+
+
+## Phase 2 multi-account baseline (2026-12-11)
+
+Owner reports representative actual iPhone and playback acceptance passed;
+issue #122 comment 7644348436. MA 2.10.16, Family Music 0.2.109. Alexis Apple
+loaded at 14:39 after prior storefront authentication failure; 14/14 exact
+account stations returned. Live Fleetwood Mac named ordinary searches
+artists/albums/tracks/playlists: David Apple 2/17/38/1, Alexis Apple 1/4/29/0,
+David Spotify 40/37/17/40, Kaelah Spotify 1/1/1/0. All top results correct
+and exact account mappings. Native relaxing jazz for dinner catalog:
+David Apple 35, Alexis Apple 0, David Spotify 20, Kaelah Spotify 0, all
+nonempty results exact source. Official upstream PR #7848 merged Nov 25;
+tagged controller.py confirms requested_instances in 2.11.0rc6 but not
+stable 2.10.16. No MA upgrade or user/credential mutation. Direct MA admin
+proxy read returned HTTP 401; no credential retrieval or impersonation.
+Additional independently reproduced defect: public Spotify Dreams track link
+returned David Spotify URI under both Alexis Apple and Kaelah Spotify scope.
+This was a public catalog track, not evidence of private media exposure.
+Candidate 0.2.110 validates returned account/service, requires mapping
+evidence for domain-only URIs, rejects mismatched explicit links and disables
+reference-text fallback. Candidate CI and live replay pending. Full catalog
+parity remains dependent on upstream stable fix; issue #89 is separate
+authentication work.

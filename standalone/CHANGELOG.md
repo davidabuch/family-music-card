@@ -1,3 +1,9 @@
+## 0.2.110 — Account-scoped search response isolation
+
+- Validate native search responses against the requested profile and service in both search engines. Require verified same-item account mappings for domain-only rows; never relabel foreign instance URIs or ambiguous shared playlists.
+- Reject explicitly out-of-scope music links before dispatch, do not rewrite reference URLs as text queries, and disclose excluded native results. Preserve shared Everyone/All and existing mapped-library restoration.
+- Document the official Music Assistant multi-account search fix present in 2.11.0rc6 but absent from stable 2.10.16; do not change MA authentication, credentials, providers or release channel.
+
 ## 0.2.109 — Provider description context evidence
 
 - Use bounded native playlist descriptions already supplied by Music Assistant to fill missing contextual facets, without treating description text as acoustic or recording-year verification. Explicit decade mentions may provide description-period evidence for decade requests only.
