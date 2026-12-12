@@ -698,13 +698,17 @@ test('search focus collapses filters and explicit submit dismisses keyboard', as
 });
 
 
-test('progressive stream eligibility is restricted to shared ordinary full searches', () => {
+test('progressive stream eligibility is restricted to dual-service ordinary full searches', () => {
   const {run} = standalone();
   run('window.ReadableStream=function(){};window.TextDecoder=function(){}');
   assert.equal(run('progressiveCatalogEligible("Eagles",false)'),true);
   assert.equal(run('progressiveCatalogEligible("Eagles",true)'),false);
   assert.equal(run('progressiveCatalogEligible("https://open.spotify.com/track/1",false)'),false);
   run('state.searchProfile="david"');
+  assert.equal(run('progressiveCatalogEligible("Eagles",false)'),true);
+  run('state.searchProfile="alexis"');
+  assert.equal(run('progressiveCatalogEligible("Eagles",false)'),false);
+  run('state.searchProfile="kaelah"');
   assert.equal(run('progressiveCatalogEligible("Eagles",false)'),false);
   run('state.searchProfile="all";state.provider="spotify"');
   assert.equal(run('progressiveCatalogEligible("Eagles",false)'),false);
@@ -1496,4 +1500,26 @@ test('provider description matches are identified separately from title evidence
   assert.match(markup,/relaxing \(provider description: mellow\)/);
   assert.match(markup,/1970–1979 \(provider description: seventies\)/);
   assert.match(markup,/Unconfirmed: dinner party/);
+});
+
+
+test('named progressive snapshots use selected scope and stop rendering after a profile switch',async()=>{
+  const {run}=standalone();
+  run(`window.ReadableStream=function(){};window.TextDecoder=function(){};
+    state.searchProfile="david";$("#searchInput").value="Eagles";
+    state.rendered=[];showSearchResults=()=>state.rendered.push(state.searchResults);
+    readCatalogStream=async(path,options,onSnapshot)=>{
+      state.streamPath=path;
+      onSnapshot({artists:[{name:"Eagles"}],search_meta:{stage:"stream",
+        account_catalog_may_be_incomplete:true,source_states:{apple_music:"results_returned",spotify:"pending"}}});
+      state.searchProfile="alexis";
+      onSnapshot({artists:[{name:"Stale"}],search_meta:{stage:"stream"}});
+      return {artists:[{name:"Stale"}],search_meta:{stage:"full"}};
+    };
+  `);
+  await run('runSearch()');
+  assert.match(run('state.streamPath'),/profile=david/);
+  assert.equal(run('state.rendered.length'),1);
+  assert.equal(run('state.rendered[0].artists[0].name'),"Eagles");
+  assert.match(run('catalogProgressNotice(state.rendered[0].search_meta)'),/Selected account catalog coverage may be limited/);
 });

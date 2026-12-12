@@ -163,3 +163,14 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   for reference URIs. Disclose filtered results; preserve Everyone/All, mapped
   library restoration, existing profile-scoped cache and playback review.
   This is result-routing isolation, not user authentication (issue #89).
+
+
+- Dual-service named progressive search: David/All may use the existing streaming
+  route; derive exactly one Apple and one Spotify instance from the configured
+  profile. Library-only snapshot restores only verified mapped catalog items,
+  not personal playlists. Independent native requests use exact instance IDs,
+  shared normalization and foreign-row rejection. Preserve stable final rank,
+  40-item retrieval, bounded aggregate alternate, cache and stale-response
+  isolation, single-service and reference search routes, single-response
+  rollback. Test fast Apple before slow Spotify, failure and account switch.
+  No claim of faster Spotify completion from earlier Apple visibility.

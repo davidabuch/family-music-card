@@ -101,7 +101,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.110"
+APP_VERSION = "0.2.111"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -2678,6 +2678,64 @@ def search_plan(query: str, profile: str = "all", provider: str = "all",
     return result
 
 
+def _normalize_search_candidates(
+    raw: Any, profile: str, provider: str, providers: list[str], domains: set[str],
+    *, library_preview: bool = False, include_library: bool = True,
+) -> tuple[dict[str, list[dict[str, Any]]], int]:
+    """Normalize original candidates with the same exact-account rules for every path."""
+    if not isinstance(raw, dict):
+        raise MAError("Unexpected search response")
+    kinds = ("artists", "albums", "tracks", "playlists", "radio")
+    result: dict[str, list[dict[str, Any]]] = {kind: [] for kind in kinds}
+    scope_filtered = 0
+    for kind in kinds:
+        for item in raw.get(kind, []):
+            if not isinstance(item, dict):
+                continue
+            if not str(item.get("uri", "")).startswith("library://"):
+                if not library_preview:
+                    scoped = _scoped_native_search_item(item, kind, profile, providers, domains)
+                    if scoped is None:
+                        scope_filtered += 1
+                        continue
+                    normalized = _normalize_search_item(scoped)
+                    if profile != "all":
+                        instance = scoped["uri"].split("://", 1)[0]
+                        normalized["provider_instances"] = [instance]
+                        normalized["providers"] = [instance.split("--", 1)[0]]
+                    result[kind].append(normalized)
+                continue
+            if not include_library:
+                scope_filtered += 1
+                continue
+            normalized = _normalize_search_item(item)
+            if profile == "all" and provider == "all":
+                result[kind].append(normalized)
+                continue
+            # Merged library mappings cannot prove personal playlist or
+            # favorite ownership. Only restore catalog identities here.
+            if kind not in ("artists", "albums", "tracks"):
+                continue
+            for mapping in item.get("provider_mappings") or []:
+                if not isinstance(mapping, dict) or mapping.get("available") is not True:
+                    continue
+                instance = mapping.get("provider_instance")
+                domain = mapping.get("provider_domain")
+                item_id = mapping.get("item_id")
+                if not isinstance(instance, str) or not isinstance(item_id, str):
+                    continue
+                if not (instance in providers or (profile == "all" and domain in domains)):
+                    continue
+                scoped = dict(normalized)
+                scoped["uri"] = f"{instance}://{kind[:-1]}/{item_id}"
+                scoped["providers"] = [domain or instance.split("--")[0]]
+                scoped["provider_instances"] = [instance]
+                scoped["search_availability"] = "reported_available"
+                scoped.pop("favorite", None)
+                result[kind].append(scoped)
+    return result, scope_filtered
+
+
 def search_v2(query: str, provider: str = "all", limit: int = 40,
               profile: str = "all", *, library_preview: bool = False) -> dict[str, Any]:
     """Restore MA's library-suppressed catalog matches without widening account scope."""
@@ -2723,51 +2781,10 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
             )
         finally:
             upstream_ms += (time.monotonic() - started) * 1000
-        if not isinstance(raw, dict):
-            raise MAError("Unexpected search response")
-        result: dict[str, list[dict[str, Any]]] = {kind: [] for kind in kinds}
-        for kind in kinds:
-            for item in raw.get(kind, []):
-                if not isinstance(item, dict):
-                    continue
-                if not str(item.get("uri", "")).startswith("library://"):
-                    if not library_preview:
-                        scoped = _scoped_native_search_item(item, kind, profile, providers, domains)
-                        if scoped is None:
-                            scope_filtered += 1
-                            continue
-                        normalized = _normalize_search_item(scoped)
-                        if profile != "all":
-                            instance = scoped["uri"].split("://", 1)[0]
-                            normalized["provider_instances"] = [instance]
-                            normalized["providers"] = [instance.split("--", 1)[0]]
-                        result[kind].append(normalized)
-                    continue
-                normalized = _normalize_search_item(item)
-                if profile == "all" and provider == "all":
-                    result[kind].append(normalized)
-                    continue
-                # Merged library mappings cannot prove personal playlist or
-                # favorite ownership. Only restore catalog identities here.
-                if kind not in ("artists", "albums", "tracks"):
-                    continue
-                for mapping in item.get("provider_mappings") or []:
-                    if not isinstance(mapping, dict) or mapping.get("available") is not True:
-                        continue
-                    instance = mapping.get("provider_instance")
-                    domain = mapping.get("provider_domain")
-                    item_id = mapping.get("item_id")
-                    if not isinstance(instance, str) or not isinstance(item_id, str):
-                        continue
-                    if not (instance in providers or (profile == "all" and domain in domains)):
-                        continue
-                    scoped = dict(normalized)
-                    scoped["uri"] = f"{instance}://{kind[:-1]}/{item_id}"
-                    scoped["providers"] = [domain or instance.split("--")[0]]
-                    scoped["provider_instances"] = [instance]
-                    scoped["search_availability"] = "reported_available"
-                    scoped.pop("favorite", None)
-                    result[kind].append(scoped)
+        result, filtered = _normalize_search_candidates(
+            raw, profile, provider, providers, domains, library_preview=library_preview,
+        )
+        scope_filtered += filtered
         return result
 
     if library_preview:
@@ -2794,9 +2811,40 @@ PROGRESSIVE_SOURCES = ("library", "apple_music", "spotify")
 PROGRESSIVE_KINDS = ("artists", "albums", "tracks", "playlists", "radio")
 
 
+def _progressive_source_map(profile: str) -> dict[str, str]:
+    if profile == "all":
+        return {source: source for source in PROGRESSIVE_SOURCES}
+    instances = FAVORITE_ACCOUNT_INSTANCES.get(profile, ())
+    by_domain = {source.split("--", 1)[0]: source for source in instances}
+    if len(instances) != 2 or set(by_domain) != {"apple_music", "spotify"}:
+        return {}
+    return {"library": "library", **by_domain}
+
+
 def _progressive_allowed(query: str, provider: str, profile: str) -> bool:
-    return (provider == profile == "all" and 3 <= len(query) <= 160
-            and not re.match(r"^[a-z][a-z0-9+.-]*:", query, re.I))
+    return (provider == "all" and bool(_progressive_source_map(profile))
+            and 3 <= len(query) <= 160
+            and not re.match(r"^[a-z][a-z0-9+._-]*:", query, re.I)
+            and not _search_reference_source(media_query(query)[1]))
+
+
+def _named_progressive_candidates(
+    term: str, profile: str, source_map: dict[str, str], labels: list[str], limit: int,
+) -> tuple[dict[str, Any], int]:
+    """One exact-instance query (or the existing bounded aggregate fallback)."""
+    native = [source_map[label] for label in labels if label != "library"]
+    library_only = not native
+    scoped = native or [source_map[label] for label in PROGRESSIVE_SOURCES[1:]]
+    domains = {source.split("--", 1)[0] for source in scoped}
+    raw = client.command(
+        "music/search", search_query=term,
+        media_types=["artist", "album", "track", "playlist", "radio"],
+        limit=limit, providers=[source_map[label] for label in labels],
+    )
+    return _normalize_search_candidates(
+        raw, profile, "all", scoped, domains, library_preview=library_only,
+        include_library="library" in labels,
+    )
 
 
 def _shared_search_candidates(term: str, providers: list[str],
@@ -2834,10 +2882,11 @@ def _merge_progressive_parts(parts: dict[str, dict[str, Any]]) -> dict[str, Any]
 
 
 def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None],
-                              limit: int = 40) -> dict[str, Any]:
-    """Read-only Everyone catalog, with independently completed source snapshots."""
-    if not _progressive_allowed(query, "all", "all"):
-        raise ValueError("Progressive search requires ordinary shared catalog text")
+                              limit: int = 40, *, profile: str = "all") -> dict[str, Any]:
+    """Read-only shared or exact dual-account catalog with independent snapshots."""
+    if not _progressive_allowed(query, "all", profile):
+        raise ValueError("Progressive search requires ordinary dual-service catalog text")
+    source_map = _progressive_source_map(profile)
     started = time.monotonic()
     _, search_term = media_query(query)
     parts: dict[str, dict[str, Any]] = {}
@@ -2845,18 +2894,26 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
     timings: dict[str, int] = {}
     fallback_calls = 0
     fallback_ms = 0
+    scope_filtered = 0
 
-    def retrieve(source: str) -> tuple[dict[str, Any] | None, int]:
+    def retrieve(source: str) -> tuple[dict[str, Any] | None, int, int]:
         begin = time.monotonic()
+        filtered = 0
         try:
-            data = _shared_search_candidates(search_term, [source], limit)
+            if profile == "all":
+                data = _shared_search_candidates(search_term, [source], limit)
+            else:
+                data, filtered = _named_progressive_candidates(
+                    search_term, profile, source_map, [source], limit,
+                )
         except (MAError, TimeoutError, ValueError, OSError):
             data = None
-        return data, round((time.monotonic() - begin) * 1000)
+        return data, round((time.monotonic() - begin) * 1000), filtered
 
     def snapshot(data: dict[str, Any], *, final: bool) -> dict[str, Any]:
-        uncertain = any(value in ("request_failed", "empty_or_unconfirmed")
-                        for value in states.values())
+        uncertain = bool(scope_filtered) or any(
+            value in ("request_failed", "empty_or_unconfirmed") for value in states.values()
+        )
         data["search_meta"] = {
             "engine": "2", "stage": "full" if final else "stream",
             "status": "partial" if uncertain or data.get("search_meta", {}).get("status")
@@ -2866,10 +2923,16 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
             "catalog_completeness_unverified": True,
             "fallback_calls": fallback_calls, "fallback_ms": fallback_ms,
         }
+        if profile != "all":
+            data["search_meta"]["account_catalog_may_be_incomplete"] = True
+        if scope_filtered:
+            data["search_meta"]["scope_filtered_count"] = scope_filtered
         return data
 
-    def receive(source: str, outcome: tuple[dict[str, Any] | None, int]) -> None:
-        data, elapsed = outcome
+    def receive(source: str, outcome: tuple[dict[str, Any] | None, int, int]) -> None:
+        nonlocal scope_filtered
+        data, elapsed, filtered = outcome
+        scope_filtered += filtered
         timings[source] = elapsed
         if data is None:
             states[source] = "request_failed"
@@ -2895,13 +2958,19 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
     # Preserve the existing bounded alternative-query behavior, without
     # repeating the original aggregate query. Never retry a failed service.
     def fallback(term: str) -> dict[str, Any]:
-        nonlocal fallback_calls, fallback_ms
+        nonlocal fallback_calls, fallback_ms, scope_filtered
         if term == search_term:
             return combined
         fallback_calls += 1
         begin = time.monotonic()
         try:
-            return _shared_search_candidates(term, list(PROGRESSIVE_SOURCES), limit)
+            if profile == "all":
+                return _shared_search_candidates(term, list(PROGRESSIVE_SOURCES), limit)
+            data, filtered = _named_progressive_candidates(
+                term, profile, source_map, list(PROGRESSIVE_SOURCES), limit,
+            )
+            scope_filtered += filtered
+            return data
         finally:
             fallback_ms = round((time.monotonic() - begin) * 1000)
 
@@ -2909,10 +2978,12 @@ def progressive_shared_search(query: str, emit: Callable[[dict[str, Any]], None]
     return snapshot(final, final=True)
 
 
-def cached_progressive_search(query: str,
-                              emit: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
-    return SEARCH_CACHE.get_or_load(("progressive", query, "all", "all", 40),
-                                    lambda: progressive_shared_search(query, emit))
+def cached_progressive_search(query: str, emit: Callable[[dict[str, Any]], None],
+                              profile: str = "all") -> dict[str, Any]:
+    return SEARCH_CACHE.get_or_load(
+        ("progressive", query, "all", profile, 40),
+        lambda: progressive_shared_search(query, emit, profile=profile),
+    )
 
 
 def cached_search_v2(query: str, provider: str = "all", limit: int = 40,
@@ -3188,9 +3259,9 @@ class Handler(BaseHTTPRequestHandler):
     def _serve_search_stream(self) -> None:
         query = self._query()
         term = query.get("q", [""])[0].strip()
-        if not _progressive_allowed(term, query.get("provider", ["all"])[0],
-                                    query.get("profile", ["all"])[0]):
-            self._send_json({"error": "Progressive search requires shared catalog text"},
+        profile = query.get("profile", ["all"])[0]
+        if not _progressive_allowed(term, query.get("provider", ["all"])[0], profile):
+            self._send_json({"error": "Progressive search requires dual-service catalog text"},
                             HTTPStatus.BAD_REQUEST)
             return
         if not PROGRESSIVE_SEARCH_SLOT.acquire(blocking=False):
@@ -3212,7 +3283,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
 
             try:
-                final = cached_progressive_search(term, lambda data: send("snapshot", data))
+                final = cached_progressive_search(
+                    term, lambda data: send("snapshot", data), profile,
+                )
                 send("complete", final)
             except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
                 # A canceled browser cannot receive another frame. Worker lifetime

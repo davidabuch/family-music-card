@@ -445,3 +445,23 @@ evidence for domain-only URIs, rejects mismatched explicit links and disables
 reference-text fallback. Candidate CI and live replay pending. Full catalog
 parity remains dependent on upstream stable fix; issue #89 is separate
 authentication work.
+
+
+## Phase 2 performance baseline and 0.2.111 candidate
+
+0.2.110 PR #162 postmerge CI 48931426494 success, main
+a8052220eb703407ebcdb6ad7ab77c207d678622. App-only update while 18 visible
+players idle. Runtime info/health and index/JS/service worker verify 0.2.110.
+Both search engines now block public Spotify Dreams link under Alexis Apple
+and Alexis All, exclude David URI under Kaelah Spotify, return exact own
+track under David Spotify. Fleetwood Mac counts unchanged across four accounts
+(2/17/38/1, 1/4/29/0, 40/37/17/40, 1/1/1/0), zero foreign native URIs.
+Fresh per-service David searches at limit 40: Apple Sultans of Swing Dire
+Straits 266ms (MA 247ms), A Whiter Shade of Pale Procol Harum 215ms (190ms);
+Spotify Baker Street Gerry Rafferty 6628ms (6524ms), Year of the Cat Al Stewart
+6689ms (6576ms). Upstream tagged 2.10.16 Spotify provider.py 463ff uses
+serial ten-item pages, Apple media.py search one request capped at 25.
+Candidate extends existing progressive route to named dual-service profile,
+without reducing requested result cap or introducing extra preview pages.
+CI and live stream timing pending. Full Spotify-only delay and secondary
+account parity still external constraints; no MA change or playback stimulus.

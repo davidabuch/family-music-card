@@ -296,3 +296,17 @@ engines, bind domain-only rows only using exact mapping evidence, and reject
 wrong-service or wrong-instance reference links before dispatch. No URL text
 fallback. The global service token and profile selector are not authentication;
 full per-user access control remains issue #89.
+
+
+## Dual-service profile streaming
+
+David's All-services ordinary text search now uses the existing three-source
+progressive architecture: scoped library snapshot followed by one exact Apple
+and one exact Spotify search in parallel. Candidate normalization is shared with
+the single-response path. No domain substitution, no personal playlist inferred
+from a library row; scope-filtered responses are partial. The existing final
+aggregate alternate remains bounded and uses the same exact account IDs.
+Single-service profiles and filters retain the original path. MA 2.10.16 Spotify
+provider.search fetches at most ten rows per page and loops serially to limit 40;
+Apple media.search makes one request capped at 25. No direct provider bypass,
+new credentials, altered default result cap or additional Spotify page preview.

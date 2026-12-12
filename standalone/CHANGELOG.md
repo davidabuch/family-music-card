@@ -1,3 +1,9 @@
+## 0.2.111 — Progressive search for the dual-service profile
+
+- Extend existing library-first streaming to David's All-services search using exact configured account instances. Apple Music can finish independently of slower Spotify pagination; preserve full 40-result retrieval and stable ranking.
+- Reuse the same native-account validation and mapped-library restoration for both search paths, disclose incomplete account coverage and excluded foreign rows, and isolate progressive cache entries by profile.
+- Keep shared catalog, single-service profiles, URL search, classic search, existing single-response rollback and bounded provider requests unchanged.
+
 ## 0.2.110 — Account-scoped search response isolation
 
 - Validate native search responses against the requested profile and service in both search engines. Require verified same-item account mappings for domain-only rows; never relabel foreign instance URIs or ambiguous shared playlists.
