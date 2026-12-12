@@ -1,3 +1,8 @@
+## 0.2.113 — Swipe-only keyboard dismissal and canceled-response handling
+
+- Remove the visible Hide keyboard button after successful owner iPhone testing. Keep downward swipe dismissal, tap-to-focus, and the keyboard Search key.
+- Treat a disconnected browser response separately from an upstream Music Assistant/Sonos failure. Close only the failed response, release existing request slots, never send a second error or retry a command. Keep genuine upstream failures visible.
+
 ## 0.2.112 — Visible music sources and keyboard dismissal
 
 - Show clearly labeled Apple Music, Spotify and Library chips on search results, including consolidated recordings, before expanding source choices. Do not infer a streaming source from shared-library mappings alone.

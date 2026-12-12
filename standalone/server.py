@@ -101,7 +101,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.112"
+APP_VERSION = "0.2.113"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -3048,12 +3048,38 @@ def resolve_sonos_artwork(players: list[dict[str, Any]]) -> None:
             media["image_url"] = cache[key]
 
 
+class ClientResponseDisconnected(Exception):
+    """The downstream response socket closed or timed out while writing."""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "FamilyMusic/0.1"
 
     def setup(self) -> None:
         super().setup()
         self.connection.settimeout(REQUEST_TIMEOUT_SECONDS)
+
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except ClientResponseDisconnected:
+            # The browser cannot receive another response. The endpoint's
+            # finally blocks release all acquired slots; never retry a command.
+            self.close_connection = True
+
+    def end_headers(self) -> None:
+        try:
+            super().end_headers()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            raise ClientResponseDisconnected() from None
+
+    def _write_response(self, body: bytes, *, flush: bool = False) -> None:
+        try:
+            self.wfile.write(body)
+            if flush:
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            raise ClientResponseDisconnected() from None
 
     def log_message(self, fmt: str, *args: Any) -> None:
         print(f"[family-music] {self.address_string()} - {fmt % args}", flush=True)
@@ -3068,7 +3094,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self._write_response(body)
 
     def _serve_artwork(self) -> None:
         """Retrieve image bytes only from the configured Music Assistant server.
@@ -3132,7 +3158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(content)))
             self.end_headers()
-            self.wfile.write(content)
+            self._write_response(content)
             return
         request = urllib.request.Request(origin + path, headers=headers)
         try:
@@ -3180,7 +3206,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
-        self.wfile.write(content)
+        self._write_response(content)
 
     def _validate_write_request(self) -> bool:
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -3279,24 +3305,20 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
             def send(event: str, data: dict[str, Any]) -> None:
-                self.wfile.write(_json_bytes({"event": event, "data": data}) + b"\n")
-                self.wfile.flush()
+                self._write_response(_json_bytes({"event": event, "data": data}) + b"\n",
+                                     flush=True)
 
             try:
                 final = cached_progressive_search(
                     term, lambda data: send("snapshot", data), profile,
                 )
                 send("complete", final)
-            except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
-                # A canceled browser cannot receive another frame. Worker lifetime
-                # remains bounded by the existing MA HTTP timeout.
-                return
+            except ClientResponseDisconnected:
+                raise
             except Exception:
+                # Upstream errors are not downstream disconnects.
                 # Do not expose upstream credentials or raw exception text.
-                try:
-                    send("error", {"error": "Catalog search interrupted; try again"})
-                except OSError:
-                    pass
+                send("error", {"error": "Catalog search interrupted; try again"})
         finally:
             PROGRESSIVE_SEARCH_SLOT.release()
 
@@ -3463,6 +3485,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"error": "Unknown search engine"}, HTTPStatus.BAD_REQUEST)
                 return
             self._serve_static(path)
+        except ClientResponseDisconnected:
+            raise
         except (MAError, ValueError, json.JSONDecodeError) as err:
             self._send_json({"error": str(err)}, HTTPStatus.BAD_GATEWAY)
         except Exception as err:
@@ -3641,6 +3665,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "result": result})
                 return
             self._send_json({"error": "unknown endpoint"}, HTTPStatus.NOT_FOUND)
+        except ClientResponseDisconnected:
+            raise
         except AuthorizationError as err:
             self._send_json({"error": str(err)}, HTTPStatus.FORBIDDEN)
         except (MAError, ValueError, TypeError, json.JSONDecodeError) as err:
@@ -3688,7 +3714,7 @@ class Handler(BaseHTTPRequestHandler):
         )
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self._write_response(body)
 
 
 class FamilyMusicHTTPServer(ThreadingHTTPServer):
