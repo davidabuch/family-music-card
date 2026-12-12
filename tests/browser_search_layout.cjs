@@ -19,6 +19,11 @@ const tracks = Array.from({length:8}, (_,i)=>({
 const album = {uri:"library://album/1",name:"Hotel California",media_type:"album",artists:[artist]};
 const nativeSong = {uri:"spotify--fixture://track/1",name:"Dreams",media_type:"track",artists:[artist]};
 const nativeRelated = {uri:"spotify--fixture://track/2",name:"Related song",media_type:"track",artists:[artist]};
+const sourceExample = {uri:"apple_music--fixture://track/42",name:"Midnight Memories",
+  media_type:"track",artists:[artist],search_sources:[
+    {uri:"apple_music--fixture://track/42",name:"Midnight Memories"},
+    {uri:"spotify--fixture://track/42",name:"Midnight Memories"},
+  ]};
 
 test("WebKit search results remain visible and scrollable above reduced viewport", async () => {
   let finishStream = null;
@@ -30,7 +35,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
       res.writeHead(200, {"Content-Type":"application/x-ndjson", "Cache-Control":"no-store"});
       const initial={artists:[artist],albums:[],tracks:[],playlists:[],radio:[],top_result:{kind:"artists",item:artist},search_meta:{stage:"stream",source_states:{library:"results_returned",apple_music:"pending",spotify:"pending"}}};
       res.write(JSON.stringify({event:"snapshot",data:initial})+"\n");
-      finishStream=()=>res.end(JSON.stringify({event:"complete",data:{...initial,tracks,albums:fullAlbums,search_meta:{stage:"full",source_states:{library:"results_returned",apple_music:"results_returned",spotify:"results_returned"}}}})+"\n");
+      finishStream=()=>res.end(JSON.stringify({event:"complete",data:{...initial,tracks:[...tracks,sourceExample],albums:fullAlbums,search_meta:{stage:"full",source_states:{library:"results_returned",apple_music:"results_returned",spotify:"results_returned"}}}})+"\n");
       return;
     }
     const file = path.resolve(web, "." + new URL(req.url,"http://localhost").pathname);
@@ -305,6 +310,50 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.ok(finishStream,"origin must have sent an incomplete snapshot");
         finishStream();finishStream=null;
         await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Catalog results"}).waitFor();
+        await page.locator('[data-search-all="tracks"]').click();
+        const labeled=page.locator('#searchBody .playable').filter({hasText:"Midnight Memories"}).first();
+        assert.equal(await labeled.locator(".search-service-apple").textContent(),"Apple Music");
+        assert.equal(await labeled.locator(".search-service-spotify").textContent(),"Spotify");
+        assert.equal(await labeled.locator(".search-services").isVisible(),true);
+        await page.locator("#searchOptions > summary").click();
+        await page.locator('[data-type="all"]').click();
+        await page.locator("#searchInput").click();
+        await page.evaluate(h=>{
+          window.testViewport.height=h;
+          window.testViewport.dispatchEvent(new Event("resize"));
+        },keyboardHeight);
+        assert.equal(await page.locator("#dismissSearchKeyboard").isVisible(),true);
+        const searchCount=catalogRequests.length;
+        await page.evaluate(()=>{
+          const target=document.querySelector("#searchBody .recent-item");
+          const gesture=(name,y,touches)=>{
+            const touch={identifier:1,clientX:100,clientY:y};
+            const event=new Event(name,{bubbles:true});
+            Object.defineProperty(event,"touches",{value:touches?[touch]:[]});
+            Object.defineProperty(event,"changedTouches",{value:[touch]});
+            target.dispatchEvent(event);
+          };
+          gesture("touchstart",70,true);gesture("touchmove",135,true);
+          gesture("touchend",135,false);
+        });
+        assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),false);
+        assert.equal(await page.locator("#searchInput").inputValue(),"Eag");
+        assert.equal(catalogRequests.length,searchCount,"swipe must not dispatch another search");
+        assert.equal(playRequests.length,0,"swipe must not play music");
+        await page.evaluate(h=>{
+          window.testViewport.height=h;
+          window.testViewport.dispatchEvent(new Event("resize"));
+        },height);
+        assert.equal(await page.locator("#dismissSearchKeyboard").isVisible(),false);
+        await page.locator("#searchInput").click();
+        await page.evaluate(h=>{
+          window.testViewport.height=h;
+          window.testViewport.dispatchEvent(new Event("resize"));
+        },keyboardHeight);
+        assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),true);
+        await page.locator("#dismissSearchKeyboard").click();
+        assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),false);
+        assert.equal(catalogRequests.length,searchCount,"keyboard control must not duplicate search");
         await page.evaluate(h=>{
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));

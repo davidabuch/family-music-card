@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.111";
+const APP_VERSION = "0.2.112";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -781,7 +781,7 @@ function itemSubtitle(item) {
   return artists || item?.album?.name || item?.media_type || "";
 }
 
-function itemMarkup(item, row = false) {
+function itemMarkup(item, row = false, serviceMarkup = "") {
   const uri = escapeHtml(item?.uri || "");
   const name = escapeHtml(item?.name || "Music");
   const subtitle = escapeHtml(itemSubtitle(item));
@@ -792,13 +792,13 @@ function itemMarkup(item, row = false) {
   if (row) {
     return `<button class="recent-item playable" data-uri="${uri}">
       <div class="thumb">${image}</div>
-      <div><div class="title">${name}</div><div class="sub">${subtitle}</div></div>
+      <div><div class="title">${name}</div><div class="sub">${subtitle}</div>${serviceMarkup}</div>
     </button>`;
   }
   return `<button class="media-item playable" data-uri="${uri}">
     <div class="thumb">${image}</div>
     <div class="title">${name}</div>
-    <div class="sub">${subtitle}</div>
+    <div class="sub">${subtitle}</div>${serviceMarkup}
   </button>`;
 }
 
@@ -1254,6 +1254,22 @@ function planEvidenceMarkup(item) {
       (item.plan_album.year?" · "+escapeHtml(String(item.plan_album.year)):"")+'</div>':"");
 }
 
+function searchServiceMarkup(item) {
+  // Use the actual result URI and original consolidated source URIs. A
+  // shared-library provider mapping alone is not a native catalog result.
+  const labels = [
+    ["apple_music", "Apple Music", "apple"],
+    ["spotify", "Spotify", "spotify"],
+    ["library", "Library", "library"],
+  ];
+  const domains = new Set([item, ...(Array.isArray(item?.search_sources) ? item.search_sources : [])]
+    .map(source => String(source?.uri || "").split("://")[0].split("--")[0]));
+  const chips = labels.filter(([domain]) => domains.has(domain))
+    .map(([, label, style]) => '<span class="search-service search-service-' + style + '">' + label + '</span>');
+  if (!chips.length) return "";
+  return '<div class="search-services" aria-label="Music sources">' + chips.join("") + '</div>';
+}
+
 function searchItemMarkup(item, row = false, showSource = false) {
   const sources = Array.isArray(item.search_sources) ? item.search_sources : [];
   const edition = [item.version,item.year].filter(Boolean).join(" · ");
@@ -1262,13 +1278,16 @@ function searchItemMarkup(item, row = false, showSource = false) {
   const status = searchAvailabilityLabel(item);
   const availability = status ? '<div class="search-edition">' +
     escapeHtml(status) + '</div>' : "";
-  const sourceLabel = showSource ? '<div class="search-edition">' + escapeHtml(searchSourceLabel(item)) + '</div>' : "";
+  const services = searchServiceMarkup(item);
+  const sourceLabel = showSource && item.album?.name ? '<div class="search-edition">' +
+    escapeHtml(item.album.name) + '</div>' : "";
   const contextEvidence=contextEvidenceMarkup(item)+planEvidenceMarkup(item)+
     (item.recommendation_artist?.name?'<div class="search-edition">From related artist: '+
       escapeHtml(item.recommendation_artist.name)+
       (item.recommendation_genre_overlap===true?" · Shared genre label or family":"")+'</div>':"")+
     (item.seed_library_mapping===true?'<div class="search-edition">Linked in shared library</div>':"");
-  if (!sources.length && !version && !availability && !sourceLabel && !contextEvidence) return itemMarkup(item, row);
+  if (!sources.length && !version && !availability && !sourceLabel && !contextEvidence)
+    return itemMarkup(item, row, services);
   const options = sources.length > 1
     ? '<details class="search-sources"><summary>' + sources.length +
       ' matching sources</summary>' + sources.map((source) =>
@@ -1276,7 +1295,7 @@ function searchItemMarkup(item, row = false, showSource = false) {
         escapeHtml(source.uri) + '">' + escapeHtml(searchSourceLabel(source)) +
         '</button>').join("") + '</details>'
     : "";
-  return '<div class="search-result">' + itemMarkup(item, row) + version +
+  return '<div class="search-result">' + itemMarkup(item, row, services) + version +
     availability + sourceLabel + contextEvidence + options + '</div>';
 }
 
@@ -2566,6 +2585,51 @@ function syncSearchViewport() {
     root.clientHeight - viewport.height > 100);
 }
 
+function dismissSearchKeyboard() {
+  if (state.view !== "search") return;
+  // Dismiss only the keyboard. Never clear text, cancel the catalog stream,
+  // reset scrolling, close a result detail, or dispatch another search.
+  $("#searchInput").blur?.();
+  syncSearchViewport();
+}
+
+function wireSearchKeyboardDismiss() {
+  const view = $("#searchView");
+  const dismiss = $("#dismissSearchKeyboard");
+  dismiss.addEventListener("pointerdown", event => event.preventDefault());
+  dismiss.addEventListener("click", dismissSearchKeyboard);
+  let start = null;
+  const reset = () => { start = null; };
+  view.addEventListener("touchstart", event => {
+    reset();
+    if (state.view !== "search" || document.activeElement !== $("#searchInput") ||
+        event.touches.length !== 1 ||
+        !event.target.closest?.("#searchScroll, #dismissSearchKeyboard") ||
+        event.target.closest?.("input, textarea, select, [contenteditable], #searchOptions")) return;
+    const touch = event.touches[0];
+    start = {id:touch.identifier, x:touch.clientX, y:touch.clientY};
+  }, {passive:true});
+  const move = event => {
+    if (!start) return;
+    if (event.touches.length > 1) { reset(); return; }
+    const touch = Array.from(event.changedTouches || []).find(t => t.identifier === start.id);
+    if (!touch) return;
+    const dx = Math.abs(touch.clientX - start.x);
+    const dy = touch.clientY - start.y;
+    if (dy >= 48 && dy > dx * 1.4) {
+      reset();
+      dismissSearchKeyboard();
+    } else if (dy < -20 || dx > 30 && dx > Math.abs(dy)) {
+      reset();
+    }
+  };
+  // Keep native scrolling enabled. Recognize the downward gesture during
+  // scrolling as well as at its end, in case WebKit cancels the touch later.
+  view.addEventListener("touchmove", move, {passive:true});
+  view.addEventListener("touchend", event => { move(event); reset(); }, {passive:true});
+  view.addEventListener("touchcancel", reset, {passive:true});
+}
+
 function searchScopeKey(query = $("#searchInput").value.trim()) {
   return JSON.stringify([query,state.provider,state.searchProfile,state.searchEngine,state.singleResponseCatalog,
     state.literalSearchQuery === query]);
@@ -3445,6 +3509,8 @@ function wire() {
   window.visualViewport?.addEventListener("resize", syncSearchViewport);
   window.visualViewport?.addEventListener("scroll", syncSearchViewport);
   window.addEventListener?.("resize", syncSearchViewport);
+  wireSearchKeyboardDismiss();
+  $("#searchInput").addEventListener("blur", syncSearchViewport);
   $("#searchInput").addEventListener("focus", () => {
     closeSearchOptions();
     scrollSearchToTop();

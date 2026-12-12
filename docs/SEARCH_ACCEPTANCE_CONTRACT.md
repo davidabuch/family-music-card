@@ -174,3 +174,15 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   isolation, single-service and reference search routes, single-response
   rollback. Test fast Apple before slow Spotify, failure and account switch.
   No claim of faster Spotify completion from earlier Apple visibility.
+
+
+- Search result service labels must remain visible in top results, rows, grids
+  and discovery lists. Deduplicate labels across actual URI and consolidated
+  source URIs; do not use a shared-library mapping as proof of native catalog
+  coverage. Keep the exact existing source choices and ranking. Downward
+  single-touch swipe on results and explicit Hide keyboard control dismiss
+  focus without clearing the query, canceling pending results or dispatching
+  search/playback. Upward/horizontal/multi-touch gestures and editing controls
+  retain native behavior. Verify reduced viewport, source labels, dismissal,
+  re-focus and no duplicate requests in WebKit; real iPhone owner acceptance
+  is separate.

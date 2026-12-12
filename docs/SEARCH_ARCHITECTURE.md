@@ -310,3 +310,15 @@ Single-service profiles and filters retain the original path. MA 2.10.16 Spotify
 provider.search fetches at most ten rows per page and loops serially to limit 40;
 Apple media.search makes one request capped at 25. No direct provider bypass,
 new credentials, altered default result cap or additional Spotify page preview.
+
+
+## Mobile search result source labels and keyboard dismissal
+
+Search rendering derives service chips only from primary and consolidated
+source URI schemes. It leaves existing source review controls and search
+scope unchanged. The keyboard dismissal gesture uses passive touch listeners
+on the stable search view, only while the search input is focused, and does
+not intercept text editing or ordinary horizontal/upward scroll. The explicit
+Hide keyboard control is visible in the keyboard-reduced visual viewport.
+Dismissal blurs only the input; the actual visualViewport resize restores
+the results area. No automatic blur on arriving snapshots.

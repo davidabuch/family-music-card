@@ -1,3 +1,8 @@
+## 0.2.112 — Visible music sources and keyboard dismissal
+
+- Show clearly labeled Apple Music, Spotify and Library chips on search results, including consolidated recordings, before expanding source choices. Do not infer a streaming source from shared-library mappings alone.
+- Swipe downward on the results area or tap Hide keyboard to dismiss the iPhone keyboard without clearing text, canceling the search, or starting playback. Tap the search field to focus again. Preserve native scrolling and automatic progressive search.
+
 ## 0.2.111 — Progressive search for the dual-service profile
 
 - Extend existing library-first streaming to David's All-services search using exact configured account instances. Apple Music can finish independently of slower Spotify pagination; preserve full 40-result retrieval and stable ranking.
