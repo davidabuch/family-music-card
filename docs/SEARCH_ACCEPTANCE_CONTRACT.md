@@ -153,3 +153,13 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   may support a decade request, never an individual recording year. Conflicting
   title periods remain disqualifying for full evidence. Show description origin
   distinctly, no raw description transmission or extra provider calls.
+
+
+- Account response isolation: both ordinary search engines verify native response
+  service and account rather than trusting MA's request filter. Named domain-only
+  rows require exact same-item mapping; foreign explicit instance URIs and
+  ambiguous domain-only playlist/station mappings must be rejected. No native
+  dispatch for known mismatched reference service/instance; no text fallback
+  for reference URIs. Disclose filtered results; preserve Everyone/All, mapped
+  library restoration, existing profile-scoped cache and playback review.
+  This is result-routing isolation, not user authentication (issue #89).

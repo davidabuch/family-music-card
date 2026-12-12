@@ -101,7 +101,7 @@ PLAYER_ALLOWLIST = {
 NATIVE_SONOS_SESSIONS: set[str] = set()
 GROUP_LOCK = threading.RLock()
 TEMPORARY_GROUPS = TemporaryGroups()
-APP_VERSION = "0.2.109"
+APP_VERSION = "0.2.110"
 REQUEST_CONTEXT = threading.local()
 _LOGGER = logging.getLogger("family_music.standalone")
 
@@ -1028,6 +1028,93 @@ def recents(queue_id: str, limit: int = 40) -> list[dict[str, Any]]:
     return [normalize_item(item) for item in raw if isinstance(item, dict)]
 
 
+def _search_reference_source(query: str) -> str:
+    """Recognize explicit service references without interpreting arbitrary titles."""
+    native = re.match(r"^((?:spotify|apple_music)(?:--[a-zA-Z0-9_-]+)?):", query.strip())
+    if native:
+        return native[1]
+    if not re.match(r"^https?://", query.strip(), re.I):
+        return ""
+    try:
+        host = urllib.parse.urlsplit(query.strip()).hostname
+    except ValueError:
+        return ""
+    return {
+        "open.spotify.com": "spotify", "spotify.link": "spotify",
+        "music.apple.com": "apple_music", "itunes.apple.com": "apple_music",
+    }.get(host, "")
+
+
+def _search_reference_allowed(query: str, profile: str, providers: list[str],
+                              domains: set[str]) -> bool:
+    source = _search_reference_source(query)
+    if not source:
+        return True
+    if source.split("--", 1)[0] not in domains:
+        return False
+    return "--" not in source or profile == "all" or source in providers
+
+
+def _scoped_native_search_item(raw: dict[str, Any], kind: str, profile: str,
+                               providers: list[str], domains: set[str]) -> dict[str, Any] | None:
+    """Validate returned native identity, not merely the requested MA filters.
+
+    A domain-only URI needs an actual same-item account mapping for named
+    profiles. Never relabel a foreign instance URI or infer playlist ownership.
+    The unfiltered Everyone view retains its existing shared-catalog behavior.
+    """
+    if profile == "all" and len(domains) == 2:
+        return raw
+    uri = raw.get("uri")
+    if not isinstance(uri, str) or "://" not in uri:
+        return None
+    source, path = uri.split("://", 1)
+    domain = source.split("--", 1)[0]
+    media, _, item_id = path.partition("/")
+    expected_kind = "radio" if kind == "radio" else kind[:-1]
+    if domain not in domains or media != expected_kind or not item_id:
+        return None
+    if raw.get("media_type") not in (None, expected_kind):
+        return None
+    mappings = [m for m in raw.get("provider_mappings") or [] if isinstance(m, dict)]
+    if profile == "all":
+        return {**raw, "provider_mappings": [
+            m for m in mappings if m.get("provider_domain") == domain
+            or str(m.get("provider_instance", "")).split("--", 1)[0] == domain
+        ]}
+    if "--" in source and source not in providers:
+        return None
+    matching = [m for m in mappings if m.get("provider_instance") in providers
+                and str(m["provider_instance"]).split("--", 1)[0] == domain
+                and m.get("item_id") == item_id
+                and m.get("provider_domain", domain) == domain
+                and ("--" not in source or m["provider_instance"] == source)]
+    instances = {m["provider_instance"] for m in matching}
+    if "--" not in source:
+        if len(instances) != 1:
+            return None
+        # A shared/domain-only playlist or station cannot establish an
+        # individual's account identity merely through one of several mappings.
+        if kind in ("playlists", "radio") and any(
+            str(m.get("provider_instance", "")).split("--", 1)[0] == domain
+            and m.get("provider_instance") not in instances for m in mappings
+        ):
+            return None
+        instance = next(iter(instances))
+    else:
+        if mappings and source not in instances:
+            return None
+        instance = source
+    declared = raw.get("provider")
+    if isinstance(declared, str) and "--" in declared and declared != instance:
+        return None
+    scoped = {**raw, "uri": f"{instance}://{path}", "provider_mappings": matching}
+    if source != instance:
+        # Mapping evidence identifies a catalog item, not personal favorites.
+        scoped.pop("favorite", None)
+    return scoped
+
+
 def search(query: str, provider: str = "all", limit: int = 40,
            profile: str = "all") -> dict[str, list[dict[str, Any]]]:
     if profile not in ("all", *FAVORITE_ACCOUNT_INSTANCES):
@@ -1039,7 +1126,7 @@ def search(query: str, provider: str = "all", limit: int = 40,
     providers = ([instance for instance in FAVORITE_ACCOUNT_INSTANCES[profile]
                   if instance.split("--")[0] in domains]
                  if profile != "all" else sorted(domains))
-    if not providers:
+    if not providers or not _search_reference_allowed(query, profile, providers, domains):
         return {key: [] for key in ("artists", "albums", "tracks", "playlists", "radio")}
     raw = client.command(
         "music/search",
@@ -1051,7 +1138,10 @@ def search(query: str, provider: str = "all", limit: int = 40,
     if not isinstance(raw, dict):
         return {}
     return {
-        key: [normalize_item(item) for item in raw.get(key, []) if isinstance(item, dict)]
+        key: [normalize_item(scoped) for item in raw.get(key, [])
+              if isinstance(item, dict)
+              and (scoped := _scoped_native_search_item(item, key, profile, providers, domains))
+              is not None]
         for key in ("artists", "albums", "tracks", "playlists", "radio")
     }
 
@@ -2607,10 +2697,12 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
 
     upstream_calls = 0
     upstream_ms = 0.0
+    scope_filtered = 0
+    reference_allowed = _search_reference_allowed(media_query(query)[1], profile, providers, domains)
 
     def retrieve(term: str) -> dict[str, Any]:
-        nonlocal upstream_calls, upstream_ms
-        if not providers:
+        nonlocal upstream_calls, upstream_ms, scope_filtered
+        if not providers or not reference_allowed:
             return {kind: [] for kind in kinds}
         # MA 2.10.15 suppresses mapped provider results even when the library
         # is omitted from the search. Explicitly include those library items.
@@ -2631,11 +2723,20 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
             for item in raw.get(kind, []):
                 if not isinstance(item, dict):
                     continue
-                normalized = _normalize_search_item(item)
                 if not str(item.get("uri", "")).startswith("library://"):
                     if not library_preview:
+                        scoped = _scoped_native_search_item(item, kind, profile, providers, domains)
+                        if scoped is None:
+                            scope_filtered += 1
+                            continue
+                        normalized = _normalize_search_item(scoped)
+                        if profile != "all":
+                            instance = scoped["uri"].split("://", 1)[0]
+                            normalized["provider_instances"] = [instance]
+                            normalized["providers"] = [instance.split("--", 1)[0]]
                         result[kind].append(normalized)
                     continue
+                normalized = _normalize_search_item(item)
                 if profile == "all" and provider == "all":
                     result[kind].append(normalized)
                     continue
@@ -2670,6 +2771,11 @@ def search_v2(query: str, provider: str = "all", limit: int = 40,
         result["search_meta"]["stage"] = "full"
     result["search_meta"].update({"upstream_calls": upstream_calls,
                                   "upstream_ms": round(upstream_ms)})
+    if not reference_allowed:
+        result["search_meta"]["reference_outside_scope"] = True
+    if scope_filtered:
+        result["search_meta"]["scope_filtered_count"] = scope_filtered
+        result["search_meta"]["status"] = "partial"
     if profile != "all":
         # MA selects one streaming account per domain before instance filtering.
         # The returned catalog may be incomplete even when the HTTP call succeeds.

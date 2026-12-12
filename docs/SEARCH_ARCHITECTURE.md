@@ -280,3 +280,19 @@ preserve original retrieval budgets, and return extracted facet evidence only.
 MA global search selects a unique instance per streaming domain before applying
 explicit account filters; non-selected accounts can return empty despite
 successful native browse. No cross-account substitution is permitted.
+
+
+## Phase 2 account routing
+
+MA 2.10.16 global search filters requested instances after deduplicating streaming
+domains. Upstream music-assistant/server PR #7848 (merged 2026-11-25,
+fdb405663385bf2a3dd412023d5dc7694f9deb09) corrects explicit account selection;
+the exact implementation is present in 2.11.0rc6 and absent from 2.10.16.
+Family Music already sends exact instance IDs. Do not use another user's
+credentials, impersonation, provider-filter mutations or an experimental MA
+upgrade as a workaround. Recommission after an authorized supported release
+containing the fix. Independently enforce native response scope in both search
+engines, bind domain-only rows only using exact mapping evidence, and reject
+wrong-service or wrong-instance reference links before dispatch. No URL text
+fallback. The global service token and profile selector are not authentication;
+full per-user access control remains issue #89.

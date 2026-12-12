@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.109";
+const APP_VERSION = "0.2.110";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -2487,6 +2487,10 @@ function showSearchResults() {
       : data.search_meta.full_pending
         ? "Library matches · expanding to the full catalog…"
         : "Library matches · Search for full catalog.") + '</div>'
+    : data.search_meta?.reference_outside_scope
+    ? '<div class="favorites-profile-note">This music link belongs to a different service or account. Change the filters to search it.</div>'
+    : data.search_meta?.scope_filtered_count
+    ? '<div class="favorites-profile-note">Some returned results were outside the selected account or service and were excluded. Account catalog results may be limited.</div>'
     : data.search_meta?.status === "partial"
     ? '<div class="empty">Some results may be missing. Try again in a moment.</div>'
     : data.search_meta?.account_catalog_may_be_incomplete

@@ -21,6 +21,15 @@ def media(uri, name, artist=None):
     return item
 
 
+def scoped_media(uri, name, instance, artist=None):
+    item = media(uri, name, artist)
+    kind, item_id = uri.split("://", 1)[1].split("/", 1)
+    return {**item, "media_type": kind, "provider_mappings": [{
+        "provider_instance": instance, "provider_domain": instance.split("--")[0],
+        "item_id": item_id, "available": True,
+    }]}
+
+
 def test_artist_intent_ranks_related_music_above_unrelated_title():
     raw = {
         "artists": [media("a1", "Eagles of Death Metal"), media("a2", "The Eagles")],
@@ -61,7 +70,8 @@ def test_fallback_preserves_scope_and_is_bounded(monkeypatch):
         calls.append((name, args))
         if args["search_query"] == "Eagles":
             return {}
-        return {"artists": [media("apple_music://artist/1", "The Eagles")]}
+        return {"artists": [scoped_media("apple_music://artist/1", "The Eagles",
+                                         "apple_music--qpuX24cG")]}
 
     monkeypatch.setattr(server.client, "command", command)
     result = server.search_v2("Eagles", provider="apple", profile="david")
@@ -605,9 +615,10 @@ def test_explicit_media_query_preserves_scope_and_only_requested_kind(monkeypatc
     title = "A Shared Title"
     def command(name, **args):
         calls.append(args)
-        return {"artists": [media("apple_music://artist/123", title)],
-                "playlists": [media("apple_music://playlist/pl.123", title)],
-                "tracks": [media("apple_music://track/123", title, "Other Artist")]}
+        instance = "apple_music--qpuX24cG"
+        return {"artists": [scoped_media("apple_music://artist/123", title, instance)],
+                "playlists": [scoped_media("apple_music://playlist/pl.123", title, instance)],
+                "tracks": [scoped_media("apple_music://track/123", title, instance, "Other Artist")]}
 
     monkeypatch.setattr(server.client, "command", command)
     for query in ("playlist: A Shared Title", "playlist A Shared Title",
@@ -691,3 +702,91 @@ def test_short_spelling_remains_literal_with_optional_strong_alternative():
     assert result["correction_reason"] == "artist_alternative"
     raw["tracks"] = [i for i in raw["tracks"] if i["uri"].startswith("apple_music")]
     assert "suggested_query" not in rank("Bex", raw, 40)
+
+
+def test_named_search_filters_foreign_and_unverified_native_rows_in_both_engines(monkeypatch):
+    own = "spotify--ooVGVwHn"
+    foreign = "spotify--Q5Eakxzw"
+    right = scoped_media("spotify://track/own", "Song", own)
+    contradictory = scoped_media(f"{foreign}://track/foreign", "Song", own)
+    ambiguous = scoped_media("spotify://playlist/shared", "Shared", own)
+    ambiguous["provider_mappings"].append({
+        "provider_instance": foreign, "provider_domain": "spotify",
+        "item_id": "shared", "available": True,
+    })
+    raw = {"tracks": [right, contradictory,
+                      scoped_media("spotify://track/wrong", "Song", foreign),
+                      media("spotify://track/unverified", "Song"),
+                      scoped_media("apple_music://track/1", "Song", "apple_music--ydAVUe7w")],
+           "playlists": [ambiguous]}
+    calls = []
+
+    def command(name, **args):
+        calls.append(args)
+        return raw
+
+    monkeypatch.setattr(server.client, "command", command)
+    data = server.search_v2("Song", "spotify", profile="kaelah")
+    assert [x["uri"] for x in data["tracks"]] == [f"{own}://track/own"]
+    assert data["tracks"][0]["provider_instances"] == [own]
+    assert not data["playlists"]
+    assert data["search_meta"]["scope_filtered_count"] == 5
+    assert data["search_meta"]["status"] == "partial"
+    assert calls[0]["providers"] == ["library", own]
+    legacy = server.search("Song", "spotify", profile="kaelah")
+    assert [x["uri"] for x in legacy["tracks"]] == [f"{own}://track/own"]
+    assert not legacy["playlists"]
+
+
+def test_shareable_link_scope_refusal_and_no_text_fallback(monkeypatch):
+    url = "https://open.spotify.com/track/public-id"
+    own = "spotify--ooVGVwHn"
+    foreign = "spotify--Q5Eakxzw"
+    calls = []
+
+    def command(name, **args):
+        calls.append(args)
+        return {"tracks": [scoped_media(f"{foreign}://track/public-id", "Song", foreign)]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    for query, profile, provider in ((url, "alexis", "apple"),
+                                     (f"{foreign}://track/public-id", "kaelah", "spotify")):
+        data = server.search_v2(query, provider, profile=profile)
+        assert not data["tracks"] and data["search_meta"]["reference_outside_scope"]
+        assert data["search_meta"]["upstream_calls"] == 0
+        assert not server.search(query, provider, profile=profile)["tracks"]
+    assert not calls
+    data = server.search_v2(url, "spotify", profile="kaelah")
+    assert not data["tracks"] and data["search_meta"]["scope_filtered_count"] == 1
+    assert len(calls) == 1
+    assert calls[0]["search_query"] == url and calls[0]["providers"] == ["library", own]
+    data = server.search_v2(url, "spotify", profile="david")
+    assert [x["uri"] for x in data["tracks"]] == [f"{foreign}://track/public-id"]
+    assert len(calls) == 2
+
+
+def test_all_four_profiles_accept_verified_native_catalog_rows(monkeypatch):
+    instances = server.FAVORITE_ACCOUNT_INSTANCES
+    all_instances = [i for values in instances.values() for i in values]
+
+    def command(name, **args):
+        return {"tracks": [scoped_media(i.split("--")[0] + "://track/" + str(n),
+                                        "Song", i) for n, i in enumerate(all_instances)]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    for profile, sources in instances.items():
+        for source in sources:
+            provider = "apple" if source.startswith("apple_music--") else "spotify"
+            data = server.search_v2("Song", provider, profile=profile)
+            assert len(data["tracks"]) == 1
+            assert data["tracks"][0]["provider_instances"] == [source]
+            assert data["tracks"][0]["uri"].startswith(source + "://track/")
+
+
+def test_single_service_everyone_rejects_foreign_native_results(monkeypatch):
+    monkeypatch.setattr(server.client, "command", lambda *a, **k: {"tracks": [
+        media("apple_music://track/1", "Song"), media("spotify://track/2", "Song"),
+    ]})
+    for result in (server.search_v2("Song", "apple"), server.search("Song", "apple")):
+        assert [x["uri"] for x in result["tracks"]] == ["apple_music://track/1"]
+    assert len(server.search_v2("Song")["tracks"]) == 2
