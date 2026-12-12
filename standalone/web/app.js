@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.110";
+const APP_VERSION = "0.2.111";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -1409,8 +1409,11 @@ function catalogProgressNotice(meta) {
   const message = meta.stream_interrupted ? "Search interrupted · showing received results"
     : meta.stage === "stream" ? "Updating results…" : meta.status === "partial"
       ? "Some catalog results may be missing" : "Catalog results";
+  const scopeNote = meta.scope_filtered_count
+    ? '<p>Results outside the selected account or service were excluded.</p>'
+    : meta.account_catalog_may_be_incomplete ? '<p>Selected account catalog coverage may be limited.</p>' : "";
   return '<div class="catalog-progress"><strong>' + message + '</strong><div>' + sources +
-    '</div></div>';
+    '</div>' + scopeNote + '</div>';
 }
 
 function syncClearSearch() {
@@ -2677,9 +2680,10 @@ async function retryCatalogAdmission(load, signal, automatic) {
 }
 
 function progressiveCatalogEligible(query, previewOnly) {
+  // David is the configured dual-service profile; other named profiles use one service.
   return !previewOnly && state.searchEngine === "2" && state.provider === "all"
-    && state.searchProfile === "all" && !state.singleResponseCatalog
-    && query.length >= 3 && query.length <= 160 && !/^[a-z][a-z0-9+.-]*:/i.test(query)
+    && ["all","david"].includes(state.searchProfile) && !state.singleResponseCatalog
+    && query.length >= 3 && query.length <= 160 && !/^[a-z][a-z0-9+._-]*:/i.test(query)
     && typeof window.ReadableStream === "function" && typeof window.TextDecoder === "function";
 }
 

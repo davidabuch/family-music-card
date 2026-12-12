@@ -110,7 +110,9 @@ def test_source_scope_and_uri_rejection(monkeypatch):
     })
     result = server._shared_search_candidates("Hotel California", ["apple_music"], 40)
     assert [i["uri"] for i in result["tracks"]] == ["apple_music://track/1"]
-    assert not server._progressive_allowed("Hotel California", "all", "david")
+    assert server._progressive_allowed("Hotel California", "all", "david")
+    assert not server._progressive_allowed("Hotel California", "all", "kaelah")
+    assert not server._progressive_allowed("Hotel California", "all", "alexis")
     assert not server._progressive_allowed("Hotel California", "spotify", "all")
     assert not server._progressive_allowed("https://open.spotify.com/track/1", "all", "all")
 
@@ -133,7 +135,7 @@ def test_progressive_cache_has_no_cross_stage_or_partial_reuse(monkeypatch):
     assert len(calls) == 4
 
 
-def test_http_stream_flushes_before_final_and_rejects_named_profile(monkeypatch):
+def test_http_stream_flushes_before_final_and_rejects_single_service_profile(monkeypatch):
     release = threading.Event()
     monkeypatch.setattr(server, "SEARCH_CACHE", server.SearchCache())
     monkeypatch.setattr(server, "PROGRESSIVE_SEARCH_SLOT", threading.BoundedSemaphore(1))
@@ -151,7 +153,7 @@ def test_http_stream_flushes_before_final_and_rejects_named_profile(monkeypatch)
     url = f"http://127.0.0.1:{http.server_port}/api/search-stream?q=Hotel%20California"
     try:
         with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(url + "&profile=david", timeout=5)
+            urllib.request.urlopen(url + "&profile=kaelah", timeout=5)
         assert error.value.code == 400
         with urllib.request.urlopen(url, timeout=5) as response:
             assert response.headers["Content-Type"].startswith("application/x-ndjson")
@@ -191,3 +193,135 @@ def test_progressive_explicit_playlist_intent_uses_same_term_for_each_source(mon
     assert result["top_result"]["kind"] == "playlists"
     assert not result["tracks"]
     assert result["search_meta"]["fallback_calls"] == 0
+
+
+def test_named_stream_delivers_apple_while_spotify_pending_and_restores_library(monkeypatch):
+    apple = "apple_music--qpuX24cG"
+    spotify = "spotify--Q5Eakxzw"
+    foreign = "spotify--ooVGVwHn"
+    release, apple_seen = threading.Event(), threading.Event()
+    calls, snapshots = [], []
+
+    def command(name, **args):
+        sources = args["providers"]
+        calls.append(sources)
+        source = sources[0]
+        assert len(sources) == 1
+        if source == "library":
+            row = candidate("library", "147")
+            row["provider_mappings"] = [
+                {"provider_instance": spotify, "provider_domain": "spotify",
+                 "item_id": "saved", "available": True},
+                {"provider_instance": foreign, "provider_domain": "spotify",
+                 "item_id": "private", "available": True},
+            ]
+            return {"tracks": [row], "playlists": [
+                {"uri": "library://playlist/7", "name": "Private"}
+            ]}
+        if source == spotify:
+            assert release.wait(5)
+            return {"tracks": [candidate(spotify, "sp"), candidate(foreign, "wrong")]}
+        assert source == apple
+        return candidates(apple)
+
+    def emit(snapshot):
+        snapshots.append(snapshot)
+        if snapshot["search_meta"]["source_states"]["apple_music"] == "results_returned":
+            apple_seen.set()
+
+    monkeypatch.setattr(server.client, "command", command)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(server.progressive_shared_search, "Hotel California", emit,
+                             profile="david")
+        try:
+            assert apple_seen.wait(5)
+            assert not future.done()
+            assert snapshots[-1]["search_meta"]["source_states"]["spotify"] == "pending"
+        finally:
+            release.set()
+        result = future.result(timeout=5)
+    uris = {x["uri"] for row in result["tracks"]
+            for x in row.get("search_sources", [row])}
+    assert uris == {f"{spotify}://track/saved", f"{spotify}://track/sp", f"{apple}://track/1"}
+    assert not result["playlists"]
+    assert result["search_meta"]["scope_filtered_count"] == 1
+    assert result["search_meta"]["status"] == "partial"
+    assert result["search_meta"]["account_catalog_may_be_incomplete"]
+    assert sorted(calls) == sorted([["library"], [apple], [spotify]])
+
+
+def test_named_stream_cache_and_alternate_remain_exact_scope(monkeypatch):
+    apple = "apple_music--qpuX24cG"
+    spotify = "spotify--Q5Eakxzw"
+    calls = []
+
+    def command(name, **args):
+        calls.append(args["providers"])
+        if args["search_query"] == "Eagles":
+            return {}
+        return {"artists": [{"uri": f"{apple}://artist/1", "name": "The Eagles"}]}
+
+    monkeypatch.setattr(server.client, "command", command)
+    monkeypatch.setattr(server, "SEARCH_CACHE", server.SearchCache())
+    first = server.cached_progressive_search("Eagles", lambda value: None, "david")
+    assert first["artists"][0]["uri"] == f"{apple}://artist/1"
+    assert first["search_meta"]["fallback_calls"] == 1
+    assert calls[-1] == ["library", apple, spotify]
+    assert sorted(calls[:3]) == sorted([["library"], [apple], [spotify]])
+    calls.clear()
+    server.cached_progressive_search("Eagles", lambda value: None)
+    assert sorted(calls[:3]) == sorted([["library"], ["apple_music"], ["spotify"]])
+
+
+def test_named_stream_keeps_successful_provider_on_other_failure(monkeypatch):
+    apple = "apple_music--qpuX24cG"
+    spotify = "spotify--Q5Eakxzw"
+    calls = []
+
+    def command(name, **args):
+        source = args["providers"][0]
+        calls.append(source)
+        if source == spotify:
+            raise server.MAError("temporary failure")
+        return candidates(apple) if source == apple else {}
+
+    monkeypatch.setattr(server.client, "command", command)
+    result = server.progressive_shared_search("Hotel California", lambda value: None,
+                                              profile="david")
+    assert result["tracks"][0]["uri"] == f"{apple}://track/1"
+    assert result["search_meta"]["status"] == "partial"
+    assert result["search_meta"]["source_states"]["spotify"] == "request_failed"
+    assert result["search_meta"]["fallback_calls"] == 0
+    assert sorted(calls) == sorted(["library", apple, spotify])
+
+
+def test_named_stream_http_route_uses_exact_instances(monkeypatch):
+    apple = "apple_music--qpuX24cG"
+    spotify = "spotify--Q5Eakxzw"
+    calls = []
+
+    def command(name, **args):
+        source = args["providers"][0]
+        calls.append(source)
+        return candidates(source) if source != "library" else {}
+
+    monkeypatch.setattr(server.client, "command", command)
+    monkeypatch.setattr(server, "SEARCH_CACHE", server.SearchCache())
+    http = server.FamilyMusicHTTPServer(("127.0.0.1", 0), server.Handler)
+    worker = threading.Thread(target=http.serve_forever, daemon=True)
+    worker.start()
+    try:
+        url = f"http://127.0.0.1:{http.server_port}/api/search-stream?q=Hotel%20California"
+        with urllib.request.urlopen(url + "&profile=david", timeout=5) as response:
+            frames = [json.loads(line) for line in response]
+        assert frames[-1]["event"] == "complete"
+        assert frames[-1]["data"]["search_meta"]["account_catalog_may_be_incomplete"]
+        assert sorted(calls) == sorted(["library", apple, spotify])
+        for frame in frames:
+            for row in frame["data"].get("tracks", []):
+                for item in row.get("search_sources", [row]):
+                    assert item["uri"].split("://")[0] in (apple, spotify)
+    finally:
+        http.shutdown()
+        http.server_close()
+        worker.join(timeout=5)
