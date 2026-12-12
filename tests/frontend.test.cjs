@@ -1523,3 +1523,58 @@ test('named progressive snapshots use selected scope and stop rendering after a 
   assert.equal(run('state.rendered[0].artists[0].name'),"Eagles");
   assert.match(run('catalogProgressNotice(state.rendered[0].search_meta)'),/Selected account catalog coverage may be limited/);
 });
+
+
+test('search results show actual source services without expanding choices',()=>{
+  const {run}=standalone();
+  const apple=run(`searchItemMarkup({uri:"apple_music--account://track/1",name:"Midnight Memories"},true)`);
+  assert.match(apple,/search-service-apple">Apple Music<\/span>/);
+  assert.doesNotMatch(apple,/search-service-spotify/);
+  const spotify=run(`searchItemMarkup({uri:"spotify--account://track/1",name:"Midnight Memories"})`);
+  assert.match(spotify,/search-service-spotify">Spotify<\/span>/);
+  assert.doesNotMatch(spotify,/search-service-apple/);
+  const both=run(`searchItemMarkup({uri:"apple_music--account://track/1",name:"Midnight Memories",
+    search_sources:[{uri:"apple_music--account://track/1"},{uri:"apple_music--account://track/2"},
+      {uri:"spotify--account://track/3"}]})`);
+  assert.equal((both.match(/search-service-apple"/g)||[]).length,1);
+  assert.equal((both.match(/search-service-spotify"/g)||[]).length,1);
+  assert.match(both,/3 matching sources/);
+  const library=run(`searchItemMarkup({uri:"library://track/1",providers:["apple_music","spotify"]})`);
+  assert.match(library,/search-service-library">Library<\/span>/);
+  assert.doesNotMatch(library,/search-service-(apple|spotify)/);
+  assert.doesNotMatch(run(`itemMarkup({uri:"spotify://track/1"})`),/search-services/);
+});
+
+test('downward keyboard dismissal preserves search state and ignores other gestures',()=>{
+  const {run}=standalone();
+  run(`state.view="search";state.searchResults={tracks:[{name:"Midnight Memories"}]};
+    state.searchRequestId=17;state.searchFullKey="active";state.searchController=new AbortController();
+    state.events={};state.blurs=0;
+    const input={value:"midnight memories",blur(){state.blurs++;document.activeElement=null}};
+    document.activeElement=input;
+    const view={addEventListener(name,fn){state.events[name]=fn}};
+    const button={addEventListener(){}};
+    document.querySelector=s=>s==="#searchInput"?input:s==="#searchView"?view:button;
+    syncSearchViewport=()=>{};
+    const sendTouch=(name,x,y,count=1,excluded=false)=>{
+      const touch={identifier:1,clientX:x,clientY:y};
+      state.events[name]({touches:Array(count).fill(touch),changedTouches:[touch],
+        target:{closest:s=>s.includes("#searchScroll")?true:excluded}});
+    };
+    wireSearchKeyboardDismiss();
+    sendTouch("touchstart",10,10);sendTouch("touchmove",75,15);
+    sendTouch("touchend",75,90,0);
+    sendTouch("touchstart",10,100);sendTouch("touchend",10,20,0);
+    sendTouch("touchstart",10,10,2);sendTouch("touchend",10,100,0);
+    sendTouch("touchstart",10,10,1,true);sendTouch("touchend",10,100,0);
+    sendTouch("touchstart",10,10);state.events.touchcancel();sendTouch("touchend",10,100,0);
+  `);
+  assert.equal(run('state.blurs'),0);
+  run('sendTouch("touchstart",10,10);sendTouch("touchmove",15,70)');
+  assert.equal(run('state.blurs'),1);
+  assert.equal(run('input.value'),"midnight memories");
+  assert.equal(run('state.searchResults.tracks[0].name'),"Midnight Memories");
+  assert.equal(run('state.searchRequestId'),17);
+  assert.equal(run('state.searchFullKey'),"active");
+  assert.equal(run('state.searchController.signal.aborted'),false);
+});

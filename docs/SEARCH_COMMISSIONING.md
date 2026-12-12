@@ -465,3 +465,16 @@ Candidate extends existing progressive route to named dual-service profile,
 without reducing requested result cap or introducing extra preview pages.
 CI and live stream timing pending. Full Spotify-only delay and secondary
 account parity still external constraints; no MA change or playback stimulus.
+
+
+## 0.2.112 owner-reported usability fixes (2026-12-12)
+
+Owner confirmed 0.2.111 progressive iPhone behavior with Midnight Memories:
+initial results quickly, more several seconds later. Reported unclear service
+identity and inability to minimize the keyboard. Live David/All search
+confirmed top Midnight Memories track combines four Apple Music URIs and one
+Spotify URI; primary row is Apple. Candidate adds visible service chips and
+passive downward swipe dismissal plus explicit Hide keyboard control. Preserve
+source identity/ranking, result stream, input text and native scrolling.
+Automated and live commissioning pending; actual iPhone keyboard/swipe
+requires owner confirmation.
