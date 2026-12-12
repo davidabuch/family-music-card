@@ -322,7 +322,7 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));
         },keyboardHeight);
-        assert.equal(await page.locator("#dismissSearchKeyboard").isVisible(),true);
+        assert.equal(await page.locator("#dismissSearchKeyboard").count(),0);
         const searchCount=catalogRequests.length;
         await page.evaluate(()=>{
           const target=document.querySelector("#searchBody .recent-item");
@@ -344,16 +344,25 @@ test("WebKit search results remain visible and scrollable above reduced viewport
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));
         },height);
-        assert.equal(await page.locator("#dismissSearchKeyboard").isVisible(),false);
+        assert.equal(await page.locator("#dismissSearchKeyboard").count(),0);
         await page.locator("#searchInput").click();
         await page.evaluate(h=>{
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));
         },keyboardHeight);
         assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),true);
-        await page.locator("#dismissSearchKeyboard").click();
+        await page.evaluate(()=>{
+          const target=document.querySelector("#searchBody .recent-item");
+          for(const [name,y,touches] of [["touchstart",70,true],["touchend",135,false]]){
+            const touch={identifier:1,clientX:100,clientY:y};
+            const event=new Event(name,{bubbles:true});
+            Object.defineProperty(event,"touches",{value:touches?[touch]:[]});
+            Object.defineProperty(event,"changedTouches",{value:[touch]});
+            target.dispatchEvent(event);
+          }
+        });
         assert.equal(await page.locator("#searchInput").evaluate(el=>document.activeElement===el),false);
-        assert.equal(catalogRequests.length,searchCount,"keyboard control must not duplicate search");
+        assert.equal(catalogRequests.length,searchCount,"second swipe must not duplicate search");
         await page.evaluate(h=>{
           window.testViewport.height=h;
           window.testViewport.dispatchEvent(new Event("resize"));

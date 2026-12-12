@@ -209,7 +209,3 @@
 .search-service-apple{color:#ff9aaf;background:#ff375f12}
 .search-service-spotify{color:#80e5a6;background:#1ed76012}
 .search-service-library{color:#c9c2bf;background:#ffffff08}
-#searchView .dismiss-search-keyboard{display:none;flex:0 0 auto;width:100%;min-height:36px;margin:0;padding:3px 8px;border:0;border-top:1px solid #ffffff18;background:#171514;color:#e4ddda;font:inherit;font-size:13px;font-weight:600;touch-action:manipulation;cursor:pointer}
-#searchView .dismiss-search-keyboard span{font-size:17px;margin-right:4px}
-html.search-keyboard-open #searchView.active:not(.detail-open) .dismiss-search-keyboard{display:block}
-#searchView .dismiss-search-keyboard:focus-visible{outline:2px solid #fff;outline-offset:-2px}

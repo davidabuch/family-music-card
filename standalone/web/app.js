@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.112";
+const APP_VERSION = "0.2.113";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -2595,16 +2595,13 @@ function dismissSearchKeyboard() {
 
 function wireSearchKeyboardDismiss() {
   const view = $("#searchView");
-  const dismiss = $("#dismissSearchKeyboard");
-  dismiss.addEventListener("pointerdown", event => event.preventDefault());
-  dismiss.addEventListener("click", dismissSearchKeyboard);
   let start = null;
   const reset = () => { start = null; };
   view.addEventListener("touchstart", event => {
     reset();
     if (state.view !== "search" || document.activeElement !== $("#searchInput") ||
         event.touches.length !== 1 ||
-        !event.target.closest?.("#searchScroll, #dismissSearchKeyboard") ||
+        !event.target.closest?.("#searchScroll") ||
         event.target.closest?.("input, textarea, select, [contenteditable], #searchOptions")) return;
     const touch = event.touches[0];
     start = {id:touch.identifier, x:touch.clientX, y:touch.clientY};

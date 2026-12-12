@@ -180,8 +180,8 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   and discovery lists. Deduplicate labels across actual URI and consolidated
   source URIs; do not use a shared-library mapping as proof of native catalog
   coverage. Keep the exact existing source choices and ranking. Downward
-  single-touch swipe on results and explicit Hide keyboard control dismiss
-  focus without clearing the query, canceling pending results or dispatching
+  single-touch swipe on results dismisses focus without a separate button.
+  Preserve the query and pending results without dispatching
   search/playback. Upward/horizontal/multi-touch gestures and editing controls
   retain native behavior. Verify reduced viewport, source labels, dismissal,
   re-focus and no duplicate requests in WebKit; real iPhone owner acceptance

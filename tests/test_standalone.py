@@ -119,7 +119,7 @@ def test_haos_app_package_keeps_home_assistant_out_of_runtime_path():
     run_script = (ROOT / "standalone" / "run.sh").read_text()
 
     assert "name: Family Music" in repo_config
-    assert 'version: "0.2.112"' in app_config
+    assert 'version: "0.2.113"' in app_config
     assert "host_network: true" in app_config
     assert "http://127.0.0.1:8095" in app_config
     assert "ma_token: password" in app_config
@@ -1337,3 +1337,131 @@ def test_native_sonos_mode_refresh_is_defined_and_failure_safe():
     assert 'state.nativeModes = {available: false};' in js
     assert 'Date.now() - state.nativeModesFetchedAt < 5000' in js
     assert 'void refreshNativeModes();' in js
+
+
+def _response_test_handler(request, fail_write=None, error=BrokenPipeError):
+    import io
+
+    class Writer(io.BytesIO):
+        attempts = 0
+
+        def write(self, data):
+            self.attempts += 1
+            if self.attempts == fail_write:
+                raise error("client disconnected")
+            return super().write(data)
+
+    handler = object.__new__(standalone.Handler)
+    handler.rfile = io.BytesIO(request)
+    handler.wfile = Writer()
+    handler.client_address = ("127.0.0.1", 12345)
+    handler.close_connection = True
+    handler.statuses = []
+    handler.log_request = lambda code="-", size="-": handler.statuses.append(int(code))
+    return handler
+
+
+def _response_test_slots(monkeypatch):
+    import threading
+
+    slots = [threading.BoundedSemaphore(1) for _ in range(3)]
+    for name, slot in zip(("API_REQUEST_SLOTS", "SEARCH_REQUEST_SLOTS",
+                           "PROGRESSIVE_SEARCH_SLOT"), slots):
+        monkeypatch.setattr(standalone, name, slot)
+    return slots
+
+
+def _assert_response_slots_released(slots):
+    for slot in slots:
+        assert slot.acquire(blocking=False)
+        assert not slot.acquire(blocking=False)
+        slot.release()
+
+
+def test_client_disconnect_during_search_response_does_not_send_second_error(monkeypatch, capsys):
+    slots = _response_test_slots(monkeypatch)
+    monkeypatch.setattr(standalone, "cached_library_preview", lambda *a: {"tracks": []})
+    request = b"GET /api/search?q=Eagles&engine=2&stage=library HTTP/1.0\r\n\r\n"
+    for position in (1, 2):
+        for error in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            handler = _response_test_handler(request, position, error)
+            handler.handle_one_request()
+            assert handler.close_connection
+            assert handler.statuses == [200]
+            assert handler.wfile.attempts == position
+            _assert_response_slots_released(slots)
+    assert "Playback error" not in capsys.readouterr().out
+
+
+def test_client_disconnect_during_stream_releases_every_slot(monkeypatch):
+    slots = _response_test_slots(monkeypatch)
+
+    def progressive(query, emit, profile):
+        emit({"tracks": []})
+        return {"tracks": []}
+
+    monkeypatch.setattr(standalone, "cached_progressive_search", progressive)
+    request = b"GET /api/search-stream?q=Eagles&profile=david HTTP/1.0\r\n\r\n"
+    for position in (1, 2, 3):
+        handler = _response_test_handler(request, position)
+        handler.handle_one_request()
+        assert handler.close_connection and handler.statuses == [200]
+        assert handler.wfile.attempts == position
+        _assert_response_slots_released(slots)
+
+
+def test_client_disconnect_after_command_never_retries_or_misreports_failure(monkeypatch):
+    slots = _response_test_slots(monkeypatch)
+    calls, diagnostics = [], []
+    monkeypatch.setattr(standalone, "_require_allowed_destination", lambda _: None)
+    monkeypatch.setattr(standalone, "diagnostic", lambda *a, **k: diagnostics.append(a))
+    monkeypatch.setattr(standalone.client, "command",
+                        lambda command, **kwargs: calls.append((command, kwargs)))
+    body = b'{"player_id":"kitchen","level":20}'
+    request = (b"POST /api/volume HTTP/1.0\r\nContent-Type: application/json\r\n"
+               + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+    handler = _response_test_handler(request, 2)
+    handler.handle_one_request()
+    assert handler.statuses == [200]
+    assert len(calls) == 1 and calls[0][0] == "players/cmd/volume_set"
+    assert not diagnostics
+    _assert_response_slots_released(slots)
+
+
+def test_upstream_socket_error_remains_a_real_failure(monkeypatch):
+    slots = _response_test_slots(monkeypatch)
+
+    def fail(*args, **kwargs):
+        raise BrokenPipeError("upstream failed")
+
+    monkeypatch.setattr(standalone, "cached_library_preview", fail)
+    monkeypatch.setattr(standalone, "cached_progressive_search", fail)
+    handler = _response_test_handler(
+        b"GET /api/search?q=Eagles&engine=2&stage=library HTTP/1.0\r\n\r\n"
+    )
+    handler.handle_one_request()
+    assert handler.statuses == [502]
+    assert b'"error"' in handler.wfile.getvalue()
+    stream = _response_test_handler(
+        b"GET /api/search-stream?q=Eagles&profile=david HTTP/1.0\r\n\r\n"
+    )
+    stream.handle_one_request()
+    assert stream.statuses == [200]
+    assert b'"event":"error"' in stream.wfile.getvalue()
+    _assert_response_slots_released(slots)
+
+
+def test_client_disconnect_during_static_or_cached_artwork(monkeypatch):
+    import time
+
+    slots = _response_test_slots(monkeypatch)
+    artwork = standalone.MA_URL + "/imageproxy/test"
+    monkeypatch.setattr(standalone, "ARTWORK_CACHE", {
+        artwork: (time.monotonic() + 60, "image/png", b"image"),
+    })
+    for path in ("/", "/api/artwork?path=%2Fimageproxy%2Ftest"):
+        handler = _response_test_handler(f"GET {path} HTTP/1.0\r\n\r\n".encode(), 2)
+        handler.handle_one_request()
+        assert handler.statuses == [200]
+        assert handler.wfile.attempts == 2
+        _assert_response_slots_released(slots)

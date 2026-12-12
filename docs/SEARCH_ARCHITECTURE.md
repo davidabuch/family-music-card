@@ -318,7 +318,19 @@ Search rendering derives service chips only from primary and consolidated
 source URI schemes. It leaves existing source review controls and search
 scope unchanged. The keyboard dismissal gesture uses passive touch listeners
 on the stable search view, only while the search input is focused, and does
-not intercept text editing or ordinary horizontal/upward scroll. The explicit
-Hide keyboard control is visible in the keyboard-reduced visual viewport.
+not intercept text editing or ordinary horizontal/upward scroll. The owner
+confirmed the gesture on iPhone and requested no separate dismissal button.
 Dismissal blurs only the input; the actual visualViewport resize restores
 the results area. No automatic blur on arriving snapshots.
+
+
+## Downstream response lifecycle
+
+Wrap writes to HTTP response headers, JSON, static/assets, artwork and NDJSON
+frames in a dedicated downstream-disconnect exception. Endpoint handlers
+propagate it past generic error translation; the request boundary closes the
+connection, and existing finally blocks release admitted request slots.
+Only response-socket failures are classified as client disconnects; upstream
+MA/SoCo failures still produce error responses or an error stream frame.
+Never retry a playback/volume command because its acknowledgment could not
+be delivered. No changes to command routing, provider access or request limits.

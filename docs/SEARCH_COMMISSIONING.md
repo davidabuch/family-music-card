@@ -478,3 +478,22 @@ passive downward swipe dismissal plus explicit Hide keyboard control. Preserve
 source identity/ranking, result stream, input text and native scrolling.
 Automated and live commissioning pending; actual iPhone keyboard/swipe
 requires owner confirmation.
+
+
+## 0.2.113 swipe-only keyboard and response lifecycle (2026-12-12)
+
+Owner confirmed actual 0.2.112 iPhone acceptance, including swipe dismissal
+and service labels; requested removal of the redundant Hide keyboard button.
+Retain passive downward gesture, tap-to-focus, Search key, query and stream.
+Application-wide audit: open issue #122 retains external MA stable-release
+dependency; #94 is a legacy HA-card transport PR, not standalone; #89 is a
+separate full authenticated-user migration, not solved by profile filters.
+Live state observed 18 visible players, all idle, 12 available. App logs
+showed a BrokenPipeError during _send_json in _do_GET's generic Sonos error
+handler after browser search/artwork traffic. This is consistent with a
+downstream disconnect being translated into a second response; it does not
+establish a speaker failure. Candidate distinguishes actual response writes
+from upstream failures; deterministic tests inject header/body/stream socket
+failures and verify all slots released, command dispatched only once and
+upstream error visibility preserved. No new credentials, player, queue or MA
+configuration changes. CI and deployment pending.
