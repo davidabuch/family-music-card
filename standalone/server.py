@@ -1050,9 +1050,14 @@ def _search_reference_allowed(query: str, profile: str, providers: list[str],
     source = _search_reference_source(query)
     if not source:
         return True
-    if source.split("--", 1)[0] not in domains:
+    domain = source.split("--", 1)[0]
+    if domain not in domains:
         return False
-    return "--" not in source or profile == "all" or source in providers
+    if profile == "all":
+        return True
+    if "--" in source:
+        return source in providers
+    return any(p.split("--", 1)[0] == domain for p in providers)
 
 
 def _scoped_native_search_item(raw: dict[str, Any], kind: str, profile: str,

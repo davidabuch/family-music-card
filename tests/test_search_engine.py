@@ -751,6 +751,8 @@ def test_shareable_link_scope_refusal_and_no_text_fallback(monkeypatch):
 
     monkeypatch.setattr(server.client, "command", command)
     for query, profile, provider in ((url, "alexis", "apple"),
+                                     (url, "alexis", "all"),
+                                     ("https://music.apple.com/us/album/example/1", "kaelah", "all"),
                                      (f"{foreign}://track/public-id", "kaelah", "spotify")):
         data = server.search_v2(query, provider, profile=profile)
         assert not data["tracks"] and data["search_meta"]["reference_outside_scope"]
