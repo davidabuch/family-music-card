@@ -497,3 +497,15 @@ from upstream failures; deterministic tests inject header/body/stream socket
 failures and verify all slots released, command dispatched only once and
 upstream error visibility preserved. No new credentials, player, queue or MA
 configuration changes. CI and deployment pending.
+
+
+## 0.2.114 category tabs candidate (2026-12-19)
+
+Owner approved Spotify/YouTube Music-style persistent category tabs with All,
+Songs, Artists, Albums, Playlists and Stations. Tabs show live counts, horizontally
+scroll on mobile, remain sticky above result scrolling, and locally filter the
+existing progressive result set without provider calls. The existing All view,
+Top Result, source labels, account/service Filters, and specialized conversational
+flows remain intact. Added frontend and mobile WebKit checks for counts, category
+switching, no duplicate provider requests and existing progressive/source-label
+behavior. CI and production commissioning pending.

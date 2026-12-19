@@ -310,6 +310,23 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.ok(finishStream,"origin must have sent an incomplete snapshot");
         finishStream();finishStream=null;
         await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Catalog results"}).waitFor();
+        const categoryTabs=page.locator("#searchBody .search-category-tabs");
+        await categoryTabs.locator('[data-search-tab="all"]').waitFor();
+        assert.equal(await categoryTabs.locator('[data-search-tab="songs"]').textContent(),"Songs 9");
+        assert.equal(await categoryTabs.locator('[data-search-tab="artists"]').textContent(),"Artists 1");
+        assert.equal(await categoryTabs.locator('[data-search-tab="albums"]').textContent(),"Albums 40");
+        const beforeCategorySwitch=catalogRequests.length;
+        await categoryTabs.locator('[data-search-tab="songs"]').click();
+        assert.equal(await page.locator('#searchBody [data-search-kind="tracks"]').count(),1);
+        assert.equal(await page.locator('#searchBody [data-search-kind="artists"]').count(),0);
+        assert.equal(await page.locator('#searchBody [data-search-kind="tracks"] .search-result').count(),9,
+          "category view contains nine catalog result rows");
+        assert.equal(catalogRequests.length,beforeCategorySwitch,"category tabs must not issue a new catalog request");
+        await categoryTabs.locator('[data-search-tab="artists"]').click();
+        assert.equal(await page.locator('#searchBody [data-search-kind="artists"] .playable').count(),1);
+        await categoryTabs.locator('[data-search-tab="albums"]').click();
+        assert.equal(await page.locator('#searchBody [data-search-kind="albums"] .playable').count(),40);
+        await categoryTabs.locator('[data-search-tab="all"]').click();
         await page.locator('[data-search-all="tracks"]').click();
         const labeled=page.locator('#searchBody .playable').filter({hasText:"Midnight Memories"}).first();
         assert.equal(await labeled.locator(".search-service-apple").textContent(),"Apple Music");
