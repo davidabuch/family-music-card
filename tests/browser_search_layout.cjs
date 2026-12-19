@@ -317,8 +317,10 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         assert.equal(await categoryTabs.locator('[data-search-tab="albums"]').textContent(),"Albums 40");
         const beforeCategorySwitch=catalogRequests.length;
         await categoryTabs.locator('[data-search-tab="songs"]').click();
-        assert.equal(await page.locator('#searchBody [data-search-kind="tracks"] .playable').count(),9);
+        assert.equal(await page.locator('#searchBody [data-search-kind="tracks"]').count(),1);
         assert.equal(await page.locator('#searchBody [data-search-kind="artists"]').count(),0);
+        assert.equal(await page.locator('#searchBody [data-search-kind="tracks"] .search-result').count(),1,
+          "a consolidated recording remains one result despite multiple playable sources");
         assert.equal(catalogRequests.length,beforeCategorySwitch,"category tabs must not issue a new catalog request");
         await categoryTabs.locator('[data-search-tab="artists"]').click();
         assert.equal(await page.locator('#searchBody [data-search-kind="artists"] .playable').count(),1);
