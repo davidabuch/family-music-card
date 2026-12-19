@@ -509,3 +509,14 @@ Top Result, source labels, account/service Filters, and specialized conversation
 flows remain intact. Added frontend and mobile WebKit checks for counts, category
 switching, no duplicate provider requests and existing progressive/source-label
 behavior. CI and production commissioning pending.
+
+
+## 0.2.114 deployment version-parity correction
+
+0.2.114 add-on installed and frontend JS/CSS/service-worker verified with search
+tabs present. Runtime info and health still reported 0.2.113 because the
+standalone backend APP_VERSION was not included in the 0.2.114 version bump.
+This is a release metadata defect, not a search failure. Fix forward in 0.2.115
+by updating the backend constant and all version markers; require exact parity
+across Supervisor, info, health, headers, frontend and service worker before
+acceptance.
