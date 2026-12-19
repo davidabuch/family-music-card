@@ -154,6 +154,11 @@
   #searchScroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;
     -webkit-overflow-scrolling:touch;padding:0 2px calc(8px + env(safe-area-inset-bottom))}
   html.search-keyboard-open #searchScroll{padding-bottom:8px}
+  html.search-keyboard-open #searchView .searchbar{margin-bottom:3px}
+  html.search-keyboard-open .search-options{margin-bottom:4px}
+  html.search-keyboard-open .search-options>summary{min-height:38px;padding-top:4px;padding-bottom:4px}
+  html.search-keyboard-open .search-category-tabs{gap:4px;margin-bottom:2px;padding-top:2px;padding-bottom:2px}
+  html.search-keyboard-open .search-category-tab{min-height:30px;padding:5px 10px;font-size:12px}
 }
 @media(max-width:360px){
   #searchView .searchbar{gap:4px}
