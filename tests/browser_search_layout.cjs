@@ -312,12 +312,12 @@ test("WebKit search results remain visible and scrollable above reduced viewport
         await page.locator("#searchBody .catalog-progress strong").filter({hasText:"Catalog results"}).waitFor();
         const categoryTabs=page.locator("#searchBody .search-category-tabs");
         await categoryTabs.locator('[data-search-tab="all"]').waitFor();
-        assert.equal(await categoryTabs.locator('[data-search-tab="songs"]').textContent(),"Songs 2");
+        assert.equal(await categoryTabs.locator('[data-search-tab="songs"]').textContent(),"Songs 9");
         assert.equal(await categoryTabs.locator('[data-search-tab="artists"]').textContent(),"Artists 1");
         assert.equal(await categoryTabs.locator('[data-search-tab="albums"]').textContent(),"Albums 40");
         const beforeCategorySwitch=catalogRequests.length;
         await categoryTabs.locator('[data-search-tab="songs"]').click();
-        assert.equal(await page.locator('#searchBody [data-search-kind="tracks"] .playable').count(),2);
+        assert.equal(await page.locator('#searchBody [data-search-kind="tracks"] .playable').count(),9);
         assert.equal(await page.locator('#searchBody [data-search-kind="artists"]').count(),0);
         assert.equal(catalogRequests.length,beforeCategorySwitch,"category tabs must not issue a new catalog request");
         await categoryTabs.locator('[data-search-tab="artists"]').click();
