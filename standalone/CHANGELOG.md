@@ -1,3 +1,7 @@
+## 0.2.115 — Runtime version parity
+
+- Correct the standalone backend version constant so API info, health and response headers report the same release as the installed add-on and frontend assets. No search behavior changes.
+
 ## 0.2.114 — Persistent search category tabs
 
 - Add horizontally scrollable All, Songs, Artists, Albums, Playlists and Stations tabs above search results, with live category counts as progressive catalog snapshots arrive.
