@@ -186,3 +186,14 @@ fixtures from live catalog observations. Do not mark complete from CI alone.
   retain native behavior. Verify reduced viewport, source labels, dismissal,
   re-focus and no duplicate requests in WebKit; real iPhone owner acceptance
   is separate.
+
+
+- Ordinary catalog search shows persistent All, Songs, Artists, Albums, Playlists
+  and Stations category tabs above the results. Counts reflect each current
+  snapshot and update as providers complete. Selecting a tab filters the exact
+  current in-memory result set without another API/provider request; All restores
+  Top Result and mixed sections. Tabs remain sticky during result scrolling,
+  horizontally scroll on narrow screens, expose pressed state accessibly and
+  retain selection through progressive snapshots. Existing filter controls,
+  special conversational/genre/curated flows, source labels, account scope,
+  ranking, playback and search cache remain unchanged.

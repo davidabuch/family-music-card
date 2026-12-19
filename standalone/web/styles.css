@@ -209,3 +209,17 @@
 .search-service-apple{color:#ff9aaf;background:#ff375f12}
 .search-service-spotify{color:#80e5a6;background:#1ed76012}
 .search-service-library{color:#c9c2bf;background:#ffffff08}
+
+/* Persistent category filters for the current in-memory search result set. */
+.search-category-tabs{position:sticky;top:0;z-index:5;display:flex;flex-wrap:nowrap;gap:6px;
+  overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;
+  margin:0 -2px 5px;padding:7px 2px;background:#0d0b0a;
+  -webkit-overflow-scrolling:touch}
+.search-category-tabs::-webkit-scrollbar{display:none}
+.search-category-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;
+  min-height:36px;padding:7px 13px;border:1px solid #ffffff22;border-radius:999px;
+  background:#ffffff0b;color:#d7cfcb;font:inherit;font-size:13px;font-weight:650;
+  white-space:nowrap;cursor:pointer}
+.search-category-tab.active{background:#ff375f;border-color:#ff7893;color:#fff}
+.search-category-tab:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.search-tab-count{font-size:11px;font-variant-numeric:tabular-nums;opacity:.78}

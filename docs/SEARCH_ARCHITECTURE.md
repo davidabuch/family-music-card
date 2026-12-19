@@ -334,3 +334,18 @@ Only response-socket failures are classified as client disconnects; upstream
 MA/SoCo failures still produce error responses or an error stream frame.
 Never retry a playback/volume command because its acknowledgment could not
 be delivered. No changes to command routing, provider access or request limits.
+
+
+## Persistent result category tabs
+
+The ordinary catalog renderer prepends a sticky horizontally scrollable tab
+strip to the existing result list. It derives counts from the current data
+snapshot (tracks→Songs, artists, albums, playlists, radio→Stations). Tab
+selection updates the existing searchType view state and rerenders locally;
+it does not cancel, repeat or mutate the in-flight provider search. Progressive
+snapshots therefore refresh counts and content while preserving the selected
+category. All retains Top Result and mixed category sections; category views
+reuse existing ranking, result consolidation, service labels, and play/detail
+wiring. The existing Filters panel remains authoritative for profile and
+service selection. Special conversational and taxonomy result views retain
+their dedicated interfaces.

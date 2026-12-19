@@ -1578,3 +1578,24 @@ test('downward keyboard dismissal preserves search state and ignores other gestu
   assert.equal(run('state.searchFullKey'),"active");
   assert.equal(run('state.searchController.signal.aborted'),false);
 });
+
+
+test('search category tabs show live counts and filter the existing result set',()=>{
+  const {run}=standalone();
+  run(`state.searchType="all";state.searchResults={
+    tracks:[{uri:"apple_music://track/1"},{uri:"spotify://track/2"}],
+    artists:[{uri:"apple_music://artist/1"}],
+    albums:[{uri:"spotify://album/1"},{uri:"apple_music://album/2"},{uri:"spotify://album/3"}],
+    playlists:[],radio:[{uri:"spotify://radio/1"}]
+  };`);
+  const markup=run('searchCategoryTabs(state.searchResults)');
+  for(const [type,count] of [["songs",2],["artists",1],["albums",3],["playlists",0],["radio",1]]){
+    assert.match(markup,new RegExp('data-search-tab="'+type+'"'));
+    assert.match(markup,new RegExp(type==='songs'?'Songs <span class="search-tab-count">2':type==='artists'?'Artists <span class="search-tab-count">1':type==='albums'?'Albums <span class="search-tab-count">3':type==='playlists'?'Playlists <span class="search-tab-count">0':'Stations <span class="search-tab-count">1'));
+  }
+  assert.match(markup,/data-search-tab="all"[^>]*aria-pressed="true"/);
+  run('state.searchType="songs"');
+  assert.match(run('searchCategoryTabs(state.searchResults)'),/data-search-tab="songs"[^>]*aria-pressed="true"/);
+  assert.equal(run('state.searchResults.tracks.length'),2);
+  assert.equal(run('state.searchResults.albums.length'),3);
+});

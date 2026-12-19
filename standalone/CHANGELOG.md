@@ -1,3 +1,8 @@
+## 0.2.114 — Persistent search category tabs
+
+- Add horizontally scrollable All, Songs, Artists, Albums, Playlists and Stations tabs above search results, with live category counts as progressive catalog snapshots arrive.
+- Category selection filters the existing in-memory result set without a new provider request, preserves source labels and current account/service scope, and keeps the selected tab across progressive updates. Existing Filters remain for profile and service selection.
+
 ## 0.2.113 — Swipe-only keyboard dismissal and canceled-response handling
 
 - Remove the visible Hide keyboard button after successful owner iPhone testing. Keep downward swipe dismissal, tap-to-focus, and the keyboard Search key.

@@ -1,4 +1,4 @@
-const APP_VERSION = "0.2.113";
+const APP_VERSION = "0.2.114";
 const GROUP_CONFIRM_MS = 30000;
 const state = {
   players: [],
@@ -2458,6 +2458,28 @@ async function runPlanSearch(intent,options={},automatic=false) {
   }
 }
 
+function searchCategoryTabs(data) {
+  const tabs = [
+    ["all", "All", null],
+    ["songs", "Songs", "tracks"],
+    ["artists", "Artists", "artists"],
+    ["albums", "Albums", "albums"],
+    ["playlists", "Playlists", "playlists"],
+    ["radio", "Stations", "radio"],
+  ];
+  const counts = Object.fromEntries(tabs.filter(([, , key]) => key)
+    .map(([type, , key]) => [type, Array.isArray(data[key]) ? data[key].length : 0]));
+  return '<nav class="search-category-tabs" aria-label="Search result categories">' +
+    tabs.map(([type, label]) => {
+      const count = counts[type];
+      const active = state.searchType === type;
+      const suffix = count === undefined ? "" : ' <span class="search-tab-count">' + count + '</span>';
+      return '<button type="button" class="search-category-tab' + (active ? ' active' : '') +
+        '" data-search-tab="' + type + '" aria-pressed="' + String(active) + '">' +
+        label + suffix + '</button>';
+    }).join("") + '</nav>';
+}
+
 function showSearchResults() {
   const body = $("#searchBody");
   const data = state.searchResults || {};
@@ -2518,11 +2540,21 @@ function showSearchResults() {
     : data.search_meta?.account_catalog_may_be_incomplete
       ? '<div class="favorites-profile-note">Account catalog results may be limited. Everyone searches the shared catalog.</div>'
       : "";
-  body.innerHTML = catalogProgressNotice(data.search_meta) + (data.search_meta?.source_states ? "" : notice) + searchCorrectionMarkup(data) + (sections.join("") ||
+  const tabs = searchCategoryTabs(data);
+  body.innerHTML = tabs + catalogProgressNotice(data.search_meta) +
+    (data.search_meta?.source_states ? "" : notice) + searchCorrectionMarkup(data) + (sections.join("") ||
     (data.search_meta?.stage === "stream" ? '<div class="empty">Searching catalog…</div>'
       : preview ? '<div class="empty">No library matches.</div>'
       : '<div class="empty">No matching music found. Try another search or provider.</div>'));
   body.querySelector("#searchCorrection")?.addEventListener("click", () => applySearchCorrection(data));
+  body.querySelectorAll("[data-search-tab]").forEach(button => button.addEventListener("click", () => {
+    const type = button.dataset.searchTab;
+    if (state.searchResults !== data || (type !== "all" && !Object.hasOwn(SEARCH_TYPES, type))) return;
+    state.artistFilter = null;
+    state.searchType = type;
+    syncSearchType();
+    showSearchResults();
+  }));
   body.querySelectorAll("[data-search-all]").forEach(button => button.addEventListener("click", () => {
     const type = Object.keys(SEARCH_TYPES).find(key => SEARCH_TYPES[key] === button.dataset.searchAll);
     if (!type || state.searchResults !== data) return;
